@@ -1,13 +1,28 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Clock, KeyRound, Save, Server, Sparkles } from 'lucide-react'
+import { Clock, Download, KeyRound, Save, Server, Sparkles, Trash2, Upload } from 'lucide-react'
 import type { SettingsInput, SettingsView } from '@shared/types'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 
 interface SettingsPageProps {
   settings: SettingsView | null
   onSave: (input: SettingsInput) => Promise<boolean>
+  onDataChanged: () => Promise<void> | void
 }
 
-export function SettingsPage({ settings, onSave }: SettingsPageProps) {
+function friendlyError(error: unknown, fallback: string): string {
+  if (error instanceof Error) {
+    const message = error.message.replace(
+      /^Error invoking remote method '[^']+': (?:Error: )?/,
+      ''
+    )
+    return message || fallback
+  }
+  return fallback
+}
+
+type DataMessage = { tone: 'success' | 'error'; text: string }
+
+export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPageProps) {
   const [apiBase, setApiBase] = useState(settings?.apiBase ?? '')
   const [model, setModel] = useState(settings?.model ?? '')
   const [apiKey, setApiKey] = useState('')
@@ -16,6 +31,9 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
   )
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [dataMessage, setDataMessage] = useState<DataMessage | null>(null)
+  const [dataBusy, setDataBusy] = useState(false)
+  const [confirmAction, setConfirmAction] = useState<'import' | 'clear' | null>(null)
 
   useEffect(() => {
     if (!settings) return
@@ -68,6 +86,57 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
       setApiKey('')
     } else {
       setError('保存设置失败，请稍后重试。')
+    }
+  }
+
+  async function handleExport(): Promise<void> {
+    setDataMessage(null)
+    try {
+      const result = await window.api.exportData()
+      if (result.cancelled) return
+      if (result.ok) {
+        setDataMessage({ tone: 'success', text: `已导出到：${result.filePath}` })
+      } else {
+        setDataMessage({ tone: 'error', text: result.message ?? '导出失败' })
+      }
+    } catch (error) {
+      setDataMessage({ tone: 'error', text: friendlyError(error, '导出失败') })
+    }
+  }
+
+  async function handleConfirmData(): Promise<void> {
+    if (!confirmAction) return
+    setDataBusy(true)
+    setDataMessage(null)
+    try {
+      if (confirmAction === 'import') {
+        const result = await window.api.importData()
+        if (result.cancelled) {
+          setConfirmAction(null)
+          return
+        }
+        if (!result.ok) {
+          setDataMessage({ tone: 'error', text: result.message ?? '导入失败' })
+          return
+        }
+        setDataMessage({
+          tone: 'success',
+          text: `导入完成：${result.imported?.courses ?? 0} 门课程、${result.imported?.tasks ?? 0} 个任务、${result.imported?.notices ?? 0} 条通知。`
+        })
+        await onDataChanged()
+      } else {
+        await window.api.clearAllData()
+        setDataMessage({ tone: 'success', text: '已清空所有任务、课程和通知；设置与 API Key 保留。' })
+        await onDataChanged()
+      }
+    } catch (error) {
+      setDataMessage({
+        tone: 'error',
+        text: friendlyError(error, confirmAction === 'import' ? '导入失败' : '清空失败')
+      })
+    } finally {
+      setDataBusy(false)
+      setConfirmAction(null)
     }
   }
 
@@ -149,7 +218,9 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
                 autoComplete="off"
                 spellCheck={false}
               />
-              <span className="hint">Key 只保存在本机数据库，不会显示在界面上或写入日志。</span>
+              <span className="hint">
+                Key 只保存在本机数据库，不会显示在界面上或写入日志；当前未加密，请勿在共享电脑上使用。
+              </span>
             </label>
           </div>
         </section>
@@ -191,6 +262,57 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
           </ol>
         </section>
 
+        <section className="card card-pad form-card data-card">
+          <div className="section-head">
+            <div>
+              <h2>数据管理</h2>
+              <p className="section-sub">备份、恢复或清空本机的课程、任务与通知</p>
+            </div>
+          </div>
+
+          <div className="data-actions-row">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void handleExport()}
+              disabled={dataBusy}
+            >
+              <Download size={15} />
+              导出数据（JSON）
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setConfirmAction('import')}
+              disabled={dataBusy}
+            >
+              <Upload size={15} />
+              导入数据（JSON）
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-ghost"
+              onClick={() => setConfirmAction('clear')}
+              disabled={dataBusy}
+            >
+              <Trash2 size={15} />
+              清空数据
+            </button>
+          </div>
+
+          <ul className="data-notes">
+            <li>导出的备份包含课程、任务、子任务、通知和设置，<strong>不包含 API Key</strong>。</li>
+            <li>导入会覆盖当前的课程、任务、子任务与通知，但会保留本机的 API Key。</li>
+            <li>清空数据会删除所有课程、任务、子任务与通知，但保留设置与 API Key。</li>
+          </ul>
+
+          {dataMessage ? (
+            <div className={`data-message ${dataMessage.tone === 'error' ? 'is-error' : 'is-success'}`} role="status">
+              {dataMessage.text}
+            </div>
+          ) : null}
+        </section>
+
         {error ? (
           <div className="form-error" role="alert">
             {error}
@@ -204,6 +326,32 @@ export function SettingsPage({ settings, onSave }: SettingsPageProps) {
           </button>
         </div>
       </form>
+
+      {confirmAction === 'import' ? (
+        <ConfirmDialog
+          title="导入会覆盖当前数据"
+          description="当前所有课程、任务、子任务与通知会被备份文件中的内容替换；本机 API Key 会保留。导入前建议先导出一份当前数据。"
+          confirmLabel="选择文件并导入"
+          busy={dataBusy}
+          onCancel={() => {
+            if (!dataBusy) setConfirmAction(null)
+          }}
+          onConfirm={() => void handleConfirmData()}
+        />
+      ) : null}
+
+      {confirmAction === 'clear' ? (
+        <ConfirmDialog
+          title="清空所有任务和通知？"
+          description="课程、任务、子任务和通知都会被删除且无法恢复；设置与 API Key 会保留。"
+          confirmLabel="清空"
+          busy={dataBusy}
+          onCancel={() => {
+            if (!dataBusy) setConfirmAction(null)
+          }}
+          onConfirm={() => void handleConfirmData()}
+        />
+      ) : null}
     </div>
   )
 }

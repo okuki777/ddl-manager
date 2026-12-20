@@ -1738,6 +1738,267 @@ a:focus-visible {
   font-size: 11.5px;
 }
 
+/* ---------- v0.3：统计页 ---------- */
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.stats-wide {
+  grid-column: 1 / -1;
+}
+
+.completion-row {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  padding: 8px 0 6px;
+}
+
+.donut {
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.donut-inner {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(27, 31, 46, 0.06);
+}
+
+.donut-inner strong {
+  font-size: 24px;
+  letter-spacing: -0.5px;
+}
+
+.donut-inner span {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.status-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.status-stat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.status-stat-label {
+  flex: 1;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.dot-todo {
+  background: #b9bdcd;
+}
+
+.dot-doing {
+  background: #3a9fe0;
+}
+
+.dot-done {
+  background: var(--success);
+}
+
+.priority-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.priority-summary-label {
+  font-size: 12px;
+  color: #7d849a;
+  font-weight: 600;
+}
+
+.stats-course-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.stats-course-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stats-course-count {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.stats-course-foot {
+  font-size: 11.5px;
+  color: #969cb0;
+}
+
+.workload-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 14px;
+  align-items: end;
+  padding: 10px 6px 0;
+}
+
+.workload-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.workload-minutes {
+  font-size: 11.5px;
+  color: #7c8398;
+  font-weight: 600;
+  min-height: 18px;
+}
+
+.workload-minutes.is-over {
+  color: var(--danger);
+}
+
+.workload-track {
+  width: 100%;
+  max-width: 46px;
+  height: 140px;
+  background: #f4f6fb;
+  border-radius: 10px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.workload-bar {
+  width: 100%;
+  border-radius: 8px 8px 6px 6px;
+  background: linear-gradient(180deg, #7b7bff, #5b5bf5);
+  transition: height 0.25s ease;
+}
+
+.workload-bar.is-over {
+  background: linear-gradient(180deg, #ff8a92, #e0444d);
+}
+
+.workload-bar.is-empty {
+  height: 2px !important;
+  background: #dfe3ee;
+  border-radius: 2px;
+}
+
+.workload-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-size: 11px;
+  color: #7c8398;
+}
+
+.workload-label strong {
+  font-size: 12px;
+  color: #4e5469;
+  font-weight: 700;
+}
+
+.workload-label span {
+  font-size: 10.5px;
+  color: #a0a6b8;
+}
+
+.workload-label.is-today strong {
+  color: var(--primary);
+}
+
+.workload-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  color: #969cb0;
+  line-height: 1.6;
+}
+
+.workload-note svg {
+  flex: none;
+}
+
+/* ---------- v0.3：数据管理 ---------- */
+
+.data-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.data-notes {
+  margin: 0 0 4px;
+  padding-left: 18px;
+  color: #7d849a;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.data-notes strong {
+  color: #5a6077;
+}
+
+.data-message {
+  margin-top: 12px;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+.data-message.is-success {
+  background: var(--success-soft);
+  color: #117a50;
+}
+
+.data-message.is-error {
+  background: var(--danger-soft);
+  color: #a8353c;
+}
+
 /* ---------- 响应式 ---------- */
 
 @media (max-width: 1120px) {
@@ -1755,5 +2016,21 @@ a:focus-visible {
 
   .meta-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .stats-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stats-wide {
+    grid-column: auto;
+  }
+
+  .week-day {
+    grid-template-columns: 84px minmax(0, 1fr);
+  }
+
+  .workload-chart {
+    gap: 6px;
   }
 }

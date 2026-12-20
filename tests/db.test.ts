@@ -199,3 +199,94 @@ describe('通知与设置', () => {
     expect(() => service.saveSettings({ dailyMinutes: 1000 })).toThrow('每天可投入时间')
   })
 })
+
+describe('备份与恢复', () => {
+  it('导出的备份不含 API Key，导入后可恢复任务、子任务、通知与设置', () => {
+    const { service } = setup()
+    service.loadSampleData()
+    service.saveSettings({
+      apiBase: 'http://127.0.0.1:18765/v1',
+      model: 'mock-model',
+      dailyMinutes: 90,
+      apiKey: 'sk-should-not-leak'
+    })
+    const noticeId = service.createNotice({
+      rawText: '测试通知原文',
+      parsedJson: JSON.stringify({ title: '导入测试任务' }),
+      parseStatus: 'ok',
+      model: 'mock-model',
+      errorMessage: null
+    })
+    service.createTask(
+      taskInput({
+        title: '导入测试任务',
+        noticeId,
+        deliverables: ['测试报告'],
+        subtasks: [{ title: '写测试报告', est_minutes: 45 }]
+      })
+    )
+
+    const backup = service.exportBackup()
+    expect(backup.format).toBe('ddl-manager-backup')
+    expect(backup.version).toBe(1)
+    expect(backup.tasks).toHaveLength(7)
+    expect(backup.notices).toHaveLength(1)
+    expect(JSON.stringify(backup)).not.toContain('sk-should-not-leak')
+    expect(backup.tasks.find((task) => task.title === '导入测试任务')?.noticeIndex).toBe(0)
+
+    // 清空并改动设置，再导入备份
+    service.clearAllData()
+    expect(service.listTasks()).toHaveLength(0)
+    expect(service.listCourses()).toHaveLength(0)
+    service.saveSettings({ apiBase: 'https://changed.example', model: 'changed-model' })
+
+    const imported = service.importBackup(backup)
+    expect(imported).toEqual({ courses: 4, tasks: 7, notices: 1 })
+    expect(service.listTasks()).toHaveLength(7)
+
+    // 备份里的设置被恢复，API Key 保留本机的
+    const settings = service.getSettingsView()
+    expect(settings).toMatchObject({
+      apiBase: 'http://127.0.0.1:18765/v1',
+      model: 'mock-model',
+      dailyMinutes: 90,
+      apiKeySet: true,
+      apiKeyLast4: 'leak'
+    })
+
+    const restored = service.listTasks().find((task) => task.title === '导入测试任务')
+    expect(restored?.deliverables).toEqual(['测试报告'])
+    expect(restored?.subtasks).toHaveLength(1)
+    expect(restored?.subtasks[0].est_minutes).toBe(45)
+    expect(restored?.notice_id).not.toBeNull()
+    expect(service.getNotice(restored!.notice_id!)).toMatchObject({ raw_text: '测试通知原文' })
+  })
+
+  it('清空数据保留设置；再次导出的通知引用仍然正确', () => {
+    const { service } = setup()
+    service.loadSampleData()
+    service.saveSettings({ apiKey: 'sk-keep-me', model: 'keep-model' })
+    service.clearAllData()
+
+    expect(service.listTasks()).toHaveLength(0)
+    expect(service.listCourses()).toHaveLength(0)
+    expect(service.getSettingsView()).toMatchObject({
+      model: 'keep-model',
+      apiKeySet: true,
+      apiKeyLast4: 'p-me'
+    })
+
+    service.createNotice({
+      rawText: '再次导出测试',
+      parsedJson: null,
+      parseStatus: 'failed',
+      model: 'keep-model',
+      errorMessage: '没有找到 JSON 内容'
+    })
+    const backup = service.exportBackup()
+    expect(backup.tasks).toHaveLength(0)
+    expect(backup.notices).toHaveLength(1)
+    expect(backup.courses).toHaveLength(0)
+    expect(backup.settings.model).toBe('keep-model')
+  })
+})

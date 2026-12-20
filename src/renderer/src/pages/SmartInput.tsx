@@ -16,13 +16,15 @@ import type {
   Priority,
   SettingsView,
   SubtaskInput,
-  TaskInput
+  TaskInput,
+  TaskWithSubtasks
 } from '@shared/types'
 
 interface SmartInputProps {
+  tasks: TaskWithSubtasks[]
   courses: Course[]
   settings: SettingsView | null
-  onSave: (input: TaskInput) => Promise<boolean>
+  onSave: (input: TaskInput, id?: number) => Promise<boolean>
   onGoSettings: () => void
   onManual: (rawText: string) => void
 }
@@ -99,6 +101,7 @@ function splitDeliverables(value: string): string[] {
 }
 
 export function SmartInput({
+  tasks,
   courses,
   settings,
   onSave,
@@ -111,6 +114,7 @@ export function SmartInput({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [noticeId, setNoticeId] = useState<number | undefined>(undefined)
+  const [targetTaskId, setTargetTaskId] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const nextKey = useRef(0)
@@ -133,6 +137,7 @@ export function SmartInput({
     setErrorMessage(null)
     setDraft(null)
     setNoticeId(undefined)
+    setTargetTaskId(null)
     setSaveError(null)
 
     try {
@@ -198,9 +203,23 @@ export function SmartInput({
     setText('')
     setDraft(null)
     setNoticeId(undefined)
+    setTargetTaskId(null)
     setErrorKind(null)
     setErrorMessage(null)
     setSaveError(null)
+  }
+
+  function handleTargetChange(value: string): void {
+    if (!value) {
+      setTargetTaskId(null)
+      return
+    }
+    const id = Number(value)
+    const target = tasks.find((task) => task.id === id)
+    if (!target) return
+    setTargetTaskId(id)
+    // 更新已有任务时，沿用原来的优先级
+    updateDraft({ priority: target.priority })
   }
 
   async function handleSave(): Promise<void> {
@@ -214,6 +233,13 @@ export function SmartInput({
     }
     if (!draft.dueDate) {
       setSaveError('没有识别到截止日期，请先补上日期再保存。')
+      return
+    }
+
+    const targetTask =
+      targetTaskId !== null ? tasks.find((task) => task.id === targetTaskId) : undefined
+    if (targetTaskId !== null && !targetTask) {
+      setSaveError('要更新的任务已经不存在，请重新选择保存方式。')
       return
     }
 
@@ -239,7 +265,7 @@ export function SmartInput({
       dueAt: `${draft.dueDate}T${draft.dueTime || '23:59'}`,
       hasTime: Boolean(draft.dueTime),
       priority: draft.priority,
-      status: 'todo',
+      status: targetTask?.status ?? 'todo',
       note: draft.notes.trim() || null,
       deliverables: splitDeliverables(draft.deliverablesText),
       subtasks: cleanedSubtasks,
@@ -247,7 +273,7 @@ export function SmartInput({
     }
 
     setSaving(true)
-    const ok = await onSave(input)
+    const ok = await onSave(input, targetTaskId ?? undefined)
     setSaving(false)
     if (!ok) setSaveError('保存失败，请稍后重试。')
   }
@@ -422,6 +448,29 @@ export function SmartInput({
 
           <div className="form-grid">
             <label className="field field-wide">
+              <span className="label">保存方式</span>
+              <select
+                className="input select"
+                value={targetTaskId ?? ''}
+                onChange={(event) => handleTargetChange(event.target.value)}
+              >
+                <option value="">新建任务</option>
+                {tasks
+                  .filter((task) => task.status !== 'done')
+                  .map((task) => (
+                    <option key={task.id} value={task.id}>
+                      更新已有任务：{task.title}
+                    </option>
+                  ))}
+              </select>
+              <span className="hint">
+                {targetTaskId !== null
+                  ? '会用本次解析的内容更新所选任务的标题、课程、截止时间、优先级、交付物、备注和子任务；任务状态保持原来的状态。'
+                  : '也可以选择把这条通知更新到已有的任务上（例如老师改期）。'}
+              </span>
+            </label>
+
+            <label className="field field-wide">
               <span className="label">
                 任务标题 <em>*</em>
               </span>
@@ -576,6 +625,7 @@ export function SmartInput({
               onClick={() => {
                 setDraft(null)
                 setNoticeId(undefined)
+                setTargetTaskId(null)
                 setSaveError(null)
               }}
               disabled={saving}
@@ -589,7 +639,11 @@ export function SmartInput({
               disabled={saving}
             >
               <Save size={15} />
-              {saving ? '保存中…' : '确认保存为任务'}
+              {saving
+                ? '保存中…'
+                : targetTaskId !== null
+                  ? '确认更新任务'
+                  : '确认保存为任务'}
             </button>
           </div>
         </section>

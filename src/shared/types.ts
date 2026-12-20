@@ -112,3 +112,73 @@ export interface SettingsInput {
   apiKey?: string
   dailyMinutes?: number
 }
+
+export interface BackupCourse {
+  name: string
+  teacher: string | null
+  color: string
+  archived: number
+  created_at: string
+}
+
+export interface BackupNotice {
+  raw_text: string
+  parsed_json: string | null
+  parse_status: ParseStatus
+  model: string | null
+  error_message: string | null
+  created_at: string
+}
+
+export interface BackupSubtask {
+  title: string
+  est_minutes: number | null
+  done: number
+  order_no: number
+}
+
+export interface BackupTask {
+  title: string
+  courseName: string | null
+  due_at: string | null
+  has_time: number
+  priority: Priority
+  status: TaskStatus
+  deliverables: string[]
+  note: string | null
+  created_at: string
+  updated_at: string
+  noticeIndex: number | null
+  subtasks: BackupSubtask[]
+}
+
+export interface BackupSettings {
+  apiBase: string
+  model: string
+  dailyMinutes: number
+}
+
+/** 导出的 JSON 备份。API Key 不会出现在备份中。 */
+export interface BackupData {
+  format: 'ddl-manager-backup'
+  version: 1
+  exportedAt: string
+  courses: BackupCourse[]
+  notices: BackupNotice[]
+  tasks: BackupTask[]
+  settings: BackupSettings
+}
+
+export interface ExportDataResult {
+  ok: boolean
+  cancelled?: boolean
+  filePath?: string
+  message?: string
+}
+
+export interface ImportDataResult {
+  ok: boolean
+  cancelled?: boolean
+  message?: string
+  imported?: { courses: number; tasks: number; notices: number }
+}

@@ -1,6 +1,8 @@
 import type {
   AppInfo,
   Course,
+  ExportDataResult,
+  ImportDataResult,
   Notice,
   ParseNoticeResult,
   SettingsInput,
@@ -31,4 +33,9 @@ export interface DdlApi {
   saveSettings(input: SettingsInput): Promise<SettingsView>
   parseNotice(text: string): Promise<ParseNoticeResult>
   getNotice(id: number): Promise<Notice | null>
+
+  // v0.3：数据管理
+  exportData(): Promise<ExportDataResult>
+  importData(): Promise<ImportDataResult>
+  clearAllData(): Promise<{ ok: boolean }>
 }

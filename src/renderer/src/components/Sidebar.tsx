@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   CalendarRange,
   CheckCheck,
   Database,
@@ -67,6 +68,14 @@ export function Sidebar({ active, version, onNavigate, onNew }: SidebarProps) {
         >
           <CalendarRange size={17} />
           一周计划
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${active === 'stats' ? 'active' : ''}`}
+          onClick={() => onNavigate({ name: 'stats' })}
+        >
+          <BarChart3 size={17} />
+          统计
         </button>
       </nav>
 

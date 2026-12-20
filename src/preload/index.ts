@@ -15,7 +15,11 @@ const api: DdlApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (input) => ipcRenderer.invoke('settings:save', input),
   parseNotice: (text) => ipcRenderer.invoke('ai:parseNotice', text),
-  getNotice: (id) => ipcRenderer.invoke('notices:get', id)
+  getNotice: (id) => ipcRenderer.invoke('notices:get', id),
+
+  exportData: () => ipcRenderer.invoke('data:export'),
+  importData: () => ipcRenderer.invoke('data:import'),
+  clearAllData: () => ipcRenderer.invoke('data:clearAll')
 }
 
 contextBridge.exposeInMainWorld('api', api)

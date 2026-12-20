@@ -12,6 +12,7 @@ import { Toast, type ToastMessage } from './components/Toast'
 import { Dashboard } from './pages/Dashboard'
 import { SettingsPage } from './pages/SettingsPage'
 import { SmartInput } from './pages/SmartInput'
+import { StatsPage } from './pages/StatsPage'
 import { TaskDetail } from './pages/TaskDetail'
 import { TaskEditor } from './pages/TaskEditor'
 import { TaskList } from './pages/TaskList'
@@ -189,6 +190,16 @@ export default function App() {
     [showToast]
   )
 
+  const handleDataChanged = useCallback(async () => {
+    try {
+      await reload()
+      const settingsView = await window.api.getSettings()
+      setSettings(settingsView)
+    } catch (error) {
+      showToast(friendlyError(error, '刷新数据失败'), 'error')
+    }
+  }, [reload, showToast])
+
   const handleShowTasks = useCallback((filter: TaskFilter) => {
     setView({ name: 'tasks', filter })
   }, [])
@@ -209,6 +220,7 @@ export default function App() {
     view.name === 'dashboard' ||
     view.name === 'smart' ||
     view.name === 'week' ||
+    view.name === 'stats' ||
     view.name === 'settings'
       ? view.name
       : 'tasks'
@@ -250,6 +262,7 @@ export default function App() {
   } else if (view.name === 'smart') {
     page = (
       <SmartInput
+        tasks={tasks}
         courses={courses}
         settings={settings}
         onSave={handleSave}
@@ -267,8 +280,25 @@ export default function App() {
         onNewTask={handleNewTask}
       />
     )
+  } else if (view.name === 'stats') {
+    page = (
+      <StatsPage
+        tasks={tasks}
+        courses={courses}
+        dailyMinutes={settings?.dailyMinutes ?? 120}
+        onNewTask={handleNewTask}
+        onSmart={() => setView({ name: 'smart' })}
+        onShowTasks={handleShowTasks}
+      />
+    )
   } else if (view.name === 'settings') {
-    page = <SettingsPage settings={settings} onSave={handleSaveSettings} />
+    page = (
+      <SettingsPage
+        settings={settings}
+        onSave={handleSaveSettings}
+        onDataChanged={handleDataChanged}
+      />
+    )
   } else if (view.name === 'editor') {
     page = (
       <TaskEditor

@@ -4,6 +4,10 @@ import Database from 'better-sqlite3'
 import dayjs from 'dayjs'
 import { DUE_FORMAT } from '../shared/logic'
 import type {
+  BackupCourse,
+  BackupData,
+  BackupNotice,
+  BackupTask,
   Course,
   Notice,
   ParseStatus,
@@ -66,6 +70,9 @@ export interface DbService {
   getModelConfig(): ModelConfig
   getSettingsView(): SettingsView
   saveSettings(input: SettingsInput): SettingsView
+  exportBackup(): BackupData
+  importBackup(data: BackupData): { courses: number; tasks: number; notices: number }
+  clearAllData(): void
 }
 
 interface TaskRow {
@@ -364,6 +371,23 @@ export function createDbService(db: AppDatabase): DbService {
      FROM notices WHERE id = ?`
   )
 
+  const exportCoursesStmt = db.prepare(
+    `SELECT name, teacher, color, archived, created_at FROM courses ORDER BY id`
+  )
+  const exportNoticesStmt = db.prepare(
+    `SELECT id, raw_text, parsed_json, parse_status, model, error_message, created_at
+     FROM notices ORDER BY id`
+  )
+  const insertNoticeFullStmt = db.prepare(
+    `INSERT INTO notices (raw_text, parsed_json, parse_status, model, error_message, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+  const deleteSubtasksStmt = db.prepare(`DELETE FROM subtasks`)
+  const deleteTasksStmt = db.prepare(`DELETE FROM tasks`)
+  const deleteNoticesStmt = db.prepare(`DELETE FROM notices`)
+  const deleteCoursesStmt = db.prepare(`DELETE FROM courses`)
+  const deleteSettingsStmt = db.prepare(`DELETE FROM settings`)
+
   function listCourses(): Course[] {
     return listCoursesStmt.all() as Course[]
   }
@@ -629,6 +653,178 @@ export function createDbService(db: AppDatabase): DbService {
     return getSettingsView()
   }
 
+  function exportBackup(): BackupData {
+    const courses = exportCoursesStmt.all() as BackupCourse[]
+    const noticeRows = exportNoticesStmt.all() as (BackupNotice & { id: number })[]
+    const noticeIndexById = new Map<number, number>()
+    const notices: BackupNotice[] = noticeRows.map((row, index) => {
+      noticeIndexById.set(row.id, index)
+      return {
+        raw_text: row.raw_text,
+        parsed_json: row.parsed_json,
+        parse_status: row.parse_status,
+        model: row.model,
+        error_message: row.error_message,
+        created_at: row.created_at
+      }
+    })
+
+    const taskRows = listTasksStmt.all() as TaskRow[]
+    const subtasks = listSubtasksStmt.all() as Subtask[]
+    const subtaskGroups = new Map<number, Subtask[]>()
+    for (const subtask of subtasks) {
+      const list = subtaskGroups.get(subtask.task_id) ?? []
+      list.push(subtask)
+      subtaskGroups.set(subtask.task_id, list)
+    }
+
+    const tasks: BackupTask[] = taskRows.map((row) => ({
+      title: row.title,
+      courseName: row.course_name,
+      due_at: row.due_at,
+      has_time: row.has_time,
+      priority: row.priority,
+      status: row.status,
+      deliverables: parseDeliverables(row.deliverables),
+      note: row.note,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      noticeIndex: row.notice_id !== null ? (noticeIndexById.get(row.notice_id) ?? null) : null,
+      subtasks: (subtaskGroups.get(row.id) ?? []).map((item) => ({
+        title: item.title,
+        est_minutes: item.est_minutes,
+        done: item.done,
+        order_no: item.order_no
+      }))
+    }))
+
+    const settings = getSettingsView()
+    return {
+      format: 'ddl-manager-backup',
+      version: 1,
+      exportedAt: nowText(),
+      courses,
+      notices,
+      tasks,
+      settings: {
+        apiBase: settings.apiBase,
+        model: settings.model,
+        dailyMinutes: settings.dailyMinutes
+      }
+    }
+  }
+
+  function importBackup(data: BackupData): { courses: number; tasks: number; notices: number } {
+    const run = db.transaction(() => {
+      // 保留本机 API Key；备份文件不包含它
+      const existingApiKey = getSetting('apiKey', '')
+
+      deleteSubtasksStmt.run()
+      deleteTasksStmt.run()
+      deleteNoticesStmt.run()
+      deleteCoursesStmt.run()
+      deleteSettingsStmt.run()
+      if (existingApiKey) setSettingStmt.run('apiKey', existingApiKey)
+
+      const courseIdByName = new Map<string, number>()
+      let courseCount = 0
+      const ensureCourse = (
+        name: string,
+        teacher: string | null,
+        color: string,
+        archived: number,
+        createdAt: string
+      ): number => {
+        const existing = courseIdByName.get(name)
+        if (existing) return existing
+        const result = insertCourseStmt.run(
+          name,
+          teacher,
+          color || COLORS[courseCount % COLORS.length],
+          archived ? 1 : 0,
+          createdAt
+        )
+        const id = Number(result.lastInsertRowid)
+        courseIdByName.set(name, id)
+        courseCount += 1
+        return id
+      }
+
+      for (const course of data.courses) {
+        ensureCourse(course.name, course.teacher, course.color, course.archived, course.created_at)
+      }
+
+      const noticeIds: number[] = []
+      for (const notice of data.notices) {
+        const result = insertNoticeFullStmt.run(
+          notice.raw_text,
+          notice.parsed_json,
+          notice.parse_status,
+          notice.model,
+          notice.error_message,
+          notice.created_at
+        )
+        noticeIds.push(Number(result.lastInsertRowid))
+      }
+
+      let taskCount = 0
+      for (const task of data.tasks) {
+        const courseName = task.courseName?.trim() || null
+        let courseId: number | null = null
+        if (courseName) {
+          courseId =
+            courseIdByName.get(courseName) ??
+            ensureCourse(courseName, null, COLORS[courseCount % COLORS.length], 0, nowText())
+        }
+        const noticeId =
+          task.noticeIndex !== null && task.noticeIndex < noticeIds.length
+            ? noticeIds[task.noticeIndex]
+            : null
+        const result = insertTaskStmt.run(
+          courseId,
+          noticeId,
+          task.title.trim(),
+          task.due_at,
+          task.has_time,
+          normalizePriority(task.priority),
+          normalizeStatus(task.status),
+          JSON.stringify(normalizeDeliverables(task.deliverables)),
+          task.note,
+          task.created_at,
+          task.updated_at
+        )
+        const taskId = Number(result.lastInsertRowid)
+        task.subtasks.forEach((subtask, index) => {
+          insertSubtaskStmt.run(
+            taskId,
+            subtask.title.trim(),
+            normalizeMinutes(subtask.est_minutes),
+            subtask.done ? 1 : 0,
+            subtask.order_no ?? index
+          )
+        })
+        taskCount += 1
+      }
+
+      setSettingStmt.run('apiBase', data.settings.apiBase)
+      setSettingStmt.run('model', data.settings.model)
+      setSettingStmt.run('dailyMinutes', String(data.settings.dailyMinutes))
+
+      return { courses: courseCount, tasks: taskCount, notices: noticeIds.length }
+    })
+    return run()
+  }
+
+  function clearAllData(): void {
+    const clear = db.transaction(() => {
+      deleteSubtasksStmt.run()
+      deleteTasksStmt.run()
+      deleteNoticesStmt.run()
+      deleteCoursesStmt.run()
+    })
+    clear()
+  }
+
   return {
     listCourses,
     saveCourse,
@@ -646,6 +842,9 @@ export function createDbService(db: AppDatabase): DbService {
     getNotice,
     getModelConfig,
     getSettingsView,
-    saveSettings
+    saveSettings,
+    exportBackup,
+    importBackup,
+    clearAllData
   }
 }

@@ -1,5 +1,15 @@
-import { ipcMain } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  type OpenDialogOptions,
+  type SaveDialogOptions
+} from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
 import dayjs from 'dayjs'
+import { parseBackupJson } from '../shared/backup'
 import type {
   ParseNoticeResult,
   SettingsInput,
@@ -34,6 +44,57 @@ export function registerIpc(
   )
 
   ipcMain.handle('data:loadSample', () => service.loadSampleData())
+
+  // v0.3：数据管理
+  ipcMain.handle('data:export', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options: SaveDialogOptions = {
+      title: '导出备份',
+      defaultPath: path.join(
+        app.getPath('documents'),
+        `ddl-backup-${dayjs().format('YYYYMMDD-HHmm')}.json`
+      ),
+      filters: [{ name: 'JSON 文件', extensions: ['json'] }]
+    }
+    const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) {
+      return { ok: false, cancelled: true }
+    }
+    const backup = service.exportBackup()
+    fs.writeFileSync(result.filePath, JSON.stringify(backup, null, 2), 'utf-8')
+    return { ok: true, filePath: result.filePath }
+  })
+
+  ipcMain.handle('data:import', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options: OpenDialogOptions = {
+      title: '导入备份',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON 文件', extensions: ['json'] }]
+    }
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) {
+      return { ok: false, cancelled: true }
+    }
+
+    let raw: string
+    try {
+      raw = fs.readFileSync(result.filePaths[0], 'utf-8')
+    } catch {
+      throw new Error('无法读取所选的备份文件')
+    }
+    const parsed = parseBackupJson(raw)
+    if (!parsed.ok) {
+      throw new Error(`备份文件格式不正确：${parsed.errors[0] ?? '未知错误'}`)
+    }
+    const imported = service.importBackup(parsed.data)
+    return { ok: true, imported }
+  })
+
+  ipcMain.handle('data:clearAll', () => {
+    service.clearAllData()
+    return { ok: true }
+  })
 
   // v0.2：设置与 AI 解析
   ipcMain.handle('settings:get', () => service.getSettingsView())

@@ -21,6 +21,42 @@ export function remainingMinutesForTask(
   return remainingEstimateMinutes(task.subtasks)
 }
 
+export interface WorkloadDay {
+  date: string
+  label: string
+  weekday: string
+  minutes: number
+  isToday: boolean
+}
+
+const WEEKDAY_NAMES = ['日', '一', '二', '三', '四', '五', '六']
+
+/** 从今天起未来若干天，每天到期的未完成任务预计剩余分钟数。 */
+export function upcomingWorkload(
+  tasks: TaskWithSubtasks[],
+  now: Dayjs = dayjs(),
+  days = 7
+): WorkloadDay[] {
+  const today = now.startOf('day')
+  return Array.from({ length: days }, (_, index) => {
+    const day = today.add(index, 'day')
+    const date = day.format('YYYY-MM-DD')
+    const minutes = tasks
+      .filter(
+        (task) =>
+          isOpen(task) && task.due_at && dayjs(task.due_at).format('YYYY-MM-DD') === date
+      )
+      .reduce((sum, task) => sum + remainingMinutesForTask(task), 0)
+    return {
+      date,
+      label: day.format('M月D日'),
+      weekday: `周${WEEKDAY_NAMES[day.day()]}`,
+      minutes,
+      isToday: index === 0
+    }
+  })
+}
+
 function formatMinutes(minutes: number): string {
   if (minutes < 60) return `${Math.max(0, Math.round(minutes))} 分钟`
   const hours = Math.floor(minutes / 60)

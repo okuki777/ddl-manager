@@ -1,6 +1,10 @@
 import dayjs from 'dayjs'
 import { describe, expect, it } from 'vitest'
-import { detectConflicts, remainingMinutesForTask } from '@shared/conflicts'
+import {
+  detectConflicts,
+  remainingMinutesForTask,
+  upcomingWorkload
+} from '@shared/conflicts'
 import type { Subtask, TaskStatus, TaskWithSubtasks } from '@shared/types'
 
 const NOW = dayjs('2026-12-20T12:00:00') // 周日
@@ -146,5 +150,35 @@ describe('工时风险', () => {
       makeTask(1, '没有截止时间', null, { subtasks: [makeSubtask(1, 1, 600)] })
     ]
     expect(detectConflicts(tasks, 120, NOW)).toEqual([])
+  })
+})
+
+describe('未来 7 天预计投入', () => {
+  it('按天汇总未完成任务剩余估时，已完成和无截止时间的不计入', () => {
+    const tasks = [
+      makeTask(1, '今天任务一', '2026-12-20T23:59:00', {
+        subtasks: [makeSubtask(1, 1, 60)]
+      }),
+      makeTask(2, '今天任务二', '2026-12-20T10:00:00', {
+        subtasks: [makeSubtask(2, 2, 30), makeSubtask(3, 2, null)]
+      }),
+      makeTask(3, '明天已完成', '2026-12-21T23:59:00', {
+        status: 'done',
+        subtasks: [makeSubtask(4, 3, 100)]
+      }),
+      makeTask(4, '四天后', '2026-12-24T23:59:00', {
+        subtasks: [makeSubtask(5, 4, 45)]
+      }),
+      makeTask(5, '没有截止时间', null, {
+        subtasks: [makeSubtask(6, 5, 90)]
+      })
+    ]
+
+    const days = upcomingWorkload(tasks, NOW, 7)
+    expect(days).toHaveLength(7)
+    expect(days[0]).toMatchObject({ date: '2026-12-20', minutes: 150, isToday: true })
+    expect(days[1].minutes).toBe(0)
+    expect(days[4]).toMatchObject({ date: '2026-12-24', minutes: 45 })
+    expect(days[6].date).toBe('2026-12-26')
   })
 })
