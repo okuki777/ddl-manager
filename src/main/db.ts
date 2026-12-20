@@ -1,0 +1,544 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import Database from 'better-sqlite3'
+import dayjs from 'dayjs'
+import { DUE_FORMAT } from '../shared/logic'
+import type {
+  Course,
+  Subtask,
+  SubtaskInput,
+  Task,
+  TaskInput,
+  TaskStatus,
+  TaskWithSubtasks,
+  Priority
+} from '../shared/types'
+
+export type AppDatabase = Database.Database
+
+const COLORS = ['#5B5BF5', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#14B8A6']
+
+export interface CourseInput {
+  id?: number
+  name: string
+  teacher?: string | null
+  color?: string | null
+  archived?: boolean
+}
+
+export interface DbService {
+  listCourses(): Course[]
+  saveCourse(input: CourseInput): Course
+  listTasks(): TaskWithSubtasks[]
+  getTask(id: number): TaskWithSubtasks | null
+  createTask(input: TaskInput): TaskWithSubtasks
+  updateTask(id: number, input: TaskInput): TaskWithSubtasks
+  deleteTask(id: number): void
+  setTaskStatus(id: number, status: TaskStatus): void
+  setSubtaskDone(id: number, done: boolean): void
+  loadSampleData(): { ok: boolean; message?: string }
+  getSetting(key: string, fallback: string): string
+  setSetting(key: string, value: string): void
+}
+
+interface TaskRow {
+  id: number
+  course_id: number | null
+  notice_id: number | null
+  title: string
+  due_at: string | null
+  has_time: number
+  priority: Priority
+  status: TaskStatus
+  deliverables: string
+  note: string | null
+  created_at: string
+  updated_at: string
+  course_name: string | null
+  course_color: string | null
+}
+
+const TASK_SELECT = `
+  SELECT t.id, t.course_id, t.notice_id, t.title, t.due_at, t.has_time,
+         t.priority, t.status, t.deliverables, t.note, t.created_at, t.updated_at,
+         c.name AS course_name, c.color AS course_color
+  FROM tasks t
+  LEFT JOIN courses c ON c.id = t.course_id
+`
+
+function nowText(): string {
+  return dayjs().format('YYYY-MM-DDTHH:mm:ss')
+}
+
+function normalizeMinutes(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  const minutes = Math.round(value)
+  if (minutes <= 0) return null
+  return Math.min(Math.max(minutes, 1), 1440)
+}
+
+function normalizeDeliverables(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function normalizePriority(value: unknown): Priority {
+  return value === 'high' || value === 'low' || value === 'medium' ? value : 'medium'
+}
+
+function normalizeStatus(value: unknown): TaskStatus {
+  return value === 'todo' || value === 'doing' || value === 'done' ? value : 'todo'
+}
+
+function parseDeliverables(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return normalizeDeliverables(parsed)
+  } catch {
+    return []
+  }
+}
+
+function mapTask(row: TaskRow): Task {
+  return {
+    ...row,
+    deliverables: parseDeliverables(row.deliverables)
+  }
+}
+
+export function openDatabase(dbPath: string): AppDatabase {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+  }
+  const db = new Database(dbPath)
+  db.pragma('journal_mode = WAL')
+  db.pragma('foreign_keys = ON')
+  migrate(db)
+  return db
+}
+
+function migrate(db: AppDatabase): void {
+  const version = db.pragma('user_version', { simple: true }) as number
+  if (version >= 1) return
+
+  const apply = db.transaction(() => {
+    db.exec(`
+      CREATE TABLE courses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        teacher TEXT,
+        color TEXT NOT NULL DEFAULT '#5B5BF5',
+        archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        raw_text TEXT NOT NULL,
+        parsed_json TEXT,
+        parse_status TEXT NOT NULL DEFAULT 'failed',
+        model TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER REFERENCES courses(id) ON DELETE SET NULL,
+        notice_id INTEGER REFERENCES notices(id) ON DELETE SET NULL,
+        title TEXT NOT NULL,
+        due_at TEXT,
+        has_time INTEGER NOT NULL DEFAULT 0,
+        priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('high', 'medium', 'low')),
+        status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'doing', 'done')),
+        deliverables TEXT NOT NULL DEFAULT '[]',
+        note TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX idx_tasks_due ON tasks(due_at);
+
+      CREATE TABLE subtasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        est_minutes INTEGER,
+        done INTEGER NOT NULL DEFAULT 0,
+        order_no INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE INDEX idx_subtasks_task ON subtasks(task_id);
+
+      CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+      );
+    `)
+    db.pragma('user_version = 1')
+  })
+  apply()
+}
+
+function sampleTasks(): TaskInput[] {
+  const at = (offsetDays: number, time = '23:59'): string =>
+    `${dayjs().add(offsetDays, 'day').format('YYYY-MM-DD')}T${time}`
+
+  const base = {
+    courseName: '',
+    hasTime: false,
+    priority: 'medium' as Priority,
+    status: 'todo' as TaskStatus,
+    note: null,
+    deliverables: [] as string[],
+    subtasks: [] as SubtaskInput[]
+  }
+
+  return [
+    {
+      ...base,
+      title: '数据库第三章作业',
+      courseName: '数据库原理',
+      dueAt: at(2),
+      subtasks: [
+        { title: '阅读第三章教材', est_minutes: 30, done: true },
+        { title: '完成课后习题 3-5、3-7', est_minutes: 60 }
+      ]
+    },
+    {
+      ...base,
+      title: '数据库大作业：设计与实现',
+      courseName: '数据库原理',
+      dueAt: at(5),
+      priority: 'high',
+      note: '需要提交实验报告、源码压缩包和演示视频。',
+      deliverables: ['实验报告', '源码压缩包', '演示视频'],
+      subtasks: [
+        { title: '完成表结构设计', est_minutes: 120 },
+        { title: '实现并调试核心功能', est_minutes: 240 },
+        { title: '写报告并录制演示视频', est_minutes: 90 }
+      ]
+    },
+    {
+      ...base,
+      title: '英语课堂展示',
+      courseName: '英语听说',
+      dueAt: at(3, '10:00'),
+      hasTime: true,
+      subtasks: [
+        { title: '写 3 分钟英文讲稿', est_minutes: 45 },
+        { title: '对着镜子练习两遍', est_minutes: 30 }
+      ]
+    },
+    {
+      ...base,
+      title: '高数第七章作业',
+      courseName: '高等数学',
+      dueAt: at(-1),
+      priority: 'high',
+      subtasks: [{ title: '完成第七节课后习题', est_minutes: 90 }]
+    },
+    {
+      ...base,
+      title: '思修读书报告',
+      courseName: '思想道德与法治',
+      dueAt: at(5),
+      priority: 'low',
+      subtasks: [
+        { title: '精读指定章节', est_minutes: 45 },
+        { title: '写 1500 字读书报告', est_minutes: 120 }
+      ]
+    },
+    {
+      ...base,
+      title: '英语单词打卡',
+      courseName: '英语听说',
+      dueAt: at(-2),
+      status: 'done',
+      subtasks: [
+        { title: '背完本周单词表', est_minutes: 20, done: true },
+        { title: '完成自测', est_minutes: 10, done: true }
+      ]
+    }
+  ]
+}
+
+export function createDbService(db: AppDatabase): DbService {
+  const listCoursesStmt = db.prepare(
+    `SELECT id, name, teacher, color, archived, created_at
+     FROM courses WHERE archived = 0 ORDER BY name COLLATE NOCASE`
+  )
+  const getCourseStmt = db.prepare(
+    `SELECT id, name, teacher, color, archived, created_at FROM courses WHERE id = ?`
+  )
+  const findCourseByNameStmt = db.prepare(
+    `SELECT id FROM courses WHERE name = ? AND archived = 0`
+  )
+  const countCoursesStmt = db.prepare(`SELECT COUNT(*) AS count FROM courses`)
+  const insertCourseStmt = db.prepare(
+    `INSERT INTO courses (name, teacher, color, archived, created_at) VALUES (?, ?, ?, ?, ?)`
+  )
+  const updateCourseStmt = db.prepare(
+    `UPDATE courses SET name = ?, teacher = ?, color = ?, archived = ? WHERE id = ?`
+  )
+
+  const taskSelectByIdStmt = db.prepare(`${TASK_SELECT} WHERE t.id = ?`)
+  const listTasksStmt = db.prepare(
+    `${TASK_SELECT} ORDER BY (t.due_at IS NULL) ASC, t.due_at ASC, t.id DESC`
+  )
+  const listSubtasksStmt = db.prepare(
+    `SELECT id, task_id, title, est_minutes, done, order_no
+     FROM subtasks ORDER BY task_id ASC, order_no ASC, id ASC`
+  )
+  const listSubtasksByTaskStmt = db.prepare(
+    `SELECT id, task_id, title, est_minutes, done, order_no
+     FROM subtasks WHERE task_id = ? ORDER BY order_no ASC, id ASC`
+  )
+  const insertSubtaskStmt = db.prepare(
+    `INSERT INTO subtasks (task_id, title, est_minutes, done, order_no) VALUES (?, ?, ?, ?, ?)`
+  )
+  const deleteSubtasksByTaskStmt = db.prepare(`DELETE FROM subtasks WHERE task_id = ?`)
+  const setSubtaskDoneStmt = db.prepare(`UPDATE subtasks SET done = ? WHERE id = ?`)
+  const getSubtaskStmt = db.prepare(`SELECT id, task_id FROM subtasks WHERE id = ?`)
+
+  const insertTaskStmt = db.prepare(
+    `INSERT INTO tasks
+       (course_id, notice_id, title, due_at, has_time, priority, status, deliverables, note, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  const updateTaskStmt = db.prepare(
+    `UPDATE tasks SET
+       course_id = ?, notice_id = ?, title = ?, due_at = ?, has_time = ?,
+       priority = ?, status = ?, deliverables = ?, note = ?, updated_at = ?
+     WHERE id = ?`
+  )
+  const deleteTaskStmt = db.prepare(`DELETE FROM tasks WHERE id = ?`)
+  const setTaskStatusStmt = db.prepare(
+    `UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?`
+  )
+  const touchTaskStmt = db.prepare(`UPDATE tasks SET updated_at = ? WHERE id = ?`)
+  const countTasksStmt = db.prepare(`SELECT COUNT(*) AS count FROM tasks`)
+
+  const getSettingStmt = db.prepare(`SELECT value FROM settings WHERE key = ?`)
+  const setSettingStmt = db.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  )
+
+  function listCourses(): Course[] {
+    return listCoursesStmt.all() as Course[]
+  }
+
+  function resolveCourseId(name: string): number | null {
+    const clean = (name ?? '').trim()
+    if (!clean) return null
+    const existing = findCourseByNameStmt.get(clean) as { id: number } | undefined
+    if (existing) return existing.id
+    const count = (countCoursesStmt.get() as { count: number }).count
+    const color = COLORS[count % COLORS.length]
+    const result = insertCourseStmt.run(clean, null, color, 0, nowText())
+    return Number(result.lastInsertRowid)
+  }
+
+  function saveCourse(input: CourseInput): Course {
+    const name = (input.name ?? '').trim()
+    if (!name) throw new Error('课程名称不能为空')
+    if (input.id) {
+      const existing = getCourseStmt.get(input.id) as Course | undefined
+      if (!existing) throw new Error('课程不存在')
+      const color = input.color?.trim() || existing.color
+      updateCourseStmt.run(
+        name,
+        input.teacher?.trim() || null,
+        color,
+        input.archived ? 1 : 0,
+        input.id
+      )
+      return getCourseStmt.get(input.id) as Course
+    }
+    const count = (countCoursesStmt.get() as { count: number }).count
+    const color = input.color?.trim() || COLORS[count % COLORS.length]
+    const result = insertCourseStmt.run(name, input.teacher?.trim() || null, color, 0, nowText())
+    return getCourseStmt.get(Number(result.lastInsertRowid)) as Course
+  }
+
+  function subtasksForTask(taskId: number): Subtask[] {
+    return listSubtasksByTaskStmt.all(taskId) as Subtask[]
+  }
+
+  function getTask(id: number): TaskWithSubtasks | null {
+    const row = taskSelectByIdStmt.get(id) as TaskRow | undefined
+    if (!row) return null
+    return { ...mapTask(row), subtasks: subtasksForTask(row.id) }
+  }
+
+  function listTasks(): TaskWithSubtasks[] {
+    const rows = listTasksStmt.all() as TaskRow[]
+    const subtasks = listSubtasksStmt.all() as Subtask[]
+    const grouped = new Map<number, Subtask[]>()
+    for (const subtask of subtasks) {
+      const list = grouped.get(subtask.task_id) ?? []
+      list.push(subtask)
+      grouped.set(subtask.task_id, list)
+    }
+    return rows.map((row) => ({ ...mapTask(row), subtasks: grouped.get(row.id) ?? [] }))
+  }
+
+  function validateTaskInput(input: TaskInput): {
+    title: string
+    dueAt: string | null
+    hasTime: number
+    deliverables: string[]
+    subtasks: SubtaskInput[]
+  } {
+    const title = typeof input.title === 'string' ? input.title.trim() : ''
+    if (!title) throw new Error('任务标题不能为空')
+
+    let dueAt: string | null = null
+    let hasTime = 0
+    if (input.dueAt) {
+      const due = dayjs(input.dueAt)
+      if (!due.isValid()) throw new Error('截止时间格式不正确')
+      dueAt = due.format(DUE_FORMAT)
+      hasTime = input.hasTime ? 1 : 0
+    }
+
+    const deliverables = normalizeDeliverables(input.deliverables)
+    const subtasks = (Array.isArray(input.subtasks) ? input.subtasks : [])
+      .map((subtask) => ({
+        title: typeof subtask.title === 'string' ? subtask.title.trim() : '',
+        est_minutes: normalizeMinutes(subtask.est_minutes),
+        done: Boolean(subtask.done)
+      }))
+      .filter((subtask) => subtask.title.length > 0)
+
+    return { title, dueAt, hasTime, deliverables, subtasks }
+  }
+
+  function insertSubtasks(taskId: number, subtasks: SubtaskInput[]): void {
+    subtasks.forEach((subtask, index) => {
+      insertSubtaskStmt.run(
+        taskId,
+        subtask.title,
+        normalizeMinutes(subtask.est_minutes),
+        subtask.done ? 1 : 0,
+        index
+      )
+    })
+  }
+
+  const createTaskTx = db.transaction((input: TaskInput): number => {
+    const normalized = validateTaskInput(input)
+    const courseId = resolveCourseId(input.courseName)
+    const now = nowText()
+    const result = insertTaskStmt.run(
+      courseId,
+      input.noticeId ?? null,
+      normalized.title,
+      normalized.dueAt,
+      normalized.hasTime,
+      normalizePriority(input.priority),
+      normalizeStatus(input.status),
+      JSON.stringify(normalized.deliverables),
+      input.note?.trim() || null,
+      now,
+      now
+    )
+    const taskId = Number(result.lastInsertRowid)
+    insertSubtasks(taskId, normalized.subtasks)
+    return taskId
+  })
+
+  function createTask(input: TaskInput): TaskWithSubtasks {
+    const id = createTaskTx(input)
+    const task = getTask(id)
+    if (!task) throw new Error('创建任务失败')
+    return task
+  }
+
+  const updateTaskTx = db.transaction((id: number, input: TaskInput): void => {
+    const existing = taskSelectByIdStmt.get(id) as TaskRow | undefined
+    if (!existing) throw new Error('任务不存在')
+    const normalized = validateTaskInput(input)
+    const courseId = resolveCourseId(input.courseName)
+    updateTaskStmt.run(
+      courseId,
+      input.noticeId ?? existing.notice_id,
+      normalized.title,
+      normalized.dueAt,
+      normalized.hasTime,
+      normalizePriority(input.priority),
+      normalizeStatus(input.status),
+      JSON.stringify(normalized.deliverables),
+      input.note?.trim() || null,
+      nowText(),
+      id
+    )
+    deleteSubtasksByTaskStmt.run(id)
+    insertSubtasks(id, normalized.subtasks)
+  })
+
+  function updateTask(id: number, input: TaskInput): TaskWithSubtasks {
+    updateTaskTx(id, input)
+    const task = getTask(id)
+    if (!task) throw new Error('任务不存在')
+    return task
+  }
+
+  function deleteTask(id: number): void {
+    const result = deleteTaskStmt.run(id)
+    if (result.changes === 0) throw new Error('任务不存在')
+  }
+
+  function setTaskStatus(id: number, status: TaskStatus): void {
+    const normalized = normalizeStatus(status)
+    const result = setTaskStatusStmt.run(normalized, nowText(), id)
+    if (result.changes === 0) throw new Error('任务不存在')
+  }
+
+  function setSubtaskDone(id: number, done: boolean): void {
+    const result = setSubtaskDoneStmt.run(done ? 1 : 0, id)
+    if (result.changes === 0) throw new Error('子任务不存在')
+    const subtask = getSubtaskStmt.get(id) as { id: number; task_id: number }
+    touchTaskStmt.run(nowText(), subtask.task_id)
+  }
+
+  function loadSampleData(): { ok: boolean; message?: string } {
+    const count = (countTasksStmt.get() as { count: number }).count
+    if (count > 0) {
+      return { ok: false, message: '当前已有任务，示例数据只会在空清单时载入。' }
+    }
+    const seed = db.transaction(() => {
+      for (const task of sampleTasks()) createTask(task)
+    })
+    seed()
+    return { ok: true }
+  }
+
+  function getSetting(key: string, fallback: string): string {
+    const row = getSettingStmt.get(key) as { value: string | null } | undefined
+    return row?.value ?? fallback
+  }
+
+  function setSetting(key: string, value: string): void {
+    setSettingStmt.run(key, value)
+  }
+
+  return {
+    listCourses,
+    saveCourse,
+    listTasks,
+    getTask,
+    createTask,
+    updateTask,
+    deleteTask,
+    setTaskStatus,
+    setSubtaskDone,
+    loadSampleData,
+    getSetting,
+    setSetting
+  }
+}
