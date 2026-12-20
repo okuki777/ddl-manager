@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { AppInfo, Course, TaskInput, TaskWithSubtasks } from '@shared/types'
+import type {
+  AppInfo,
+  Course,
+  SettingsInput,
+  SettingsView,
+  TaskInput,
+  TaskWithSubtasks
+} from '@shared/types'
 import { Sidebar } from './components/Sidebar'
 import { Toast, type ToastMessage } from './components/Toast'
 import { Dashboard } from './pages/Dashboard'
+import { SettingsPage } from './pages/SettingsPage'
+import { SmartInput } from './pages/SmartInput'
 import { TaskDetail } from './pages/TaskDetail'
 import { TaskEditor } from './pages/TaskEditor'
 import { TaskList } from './pages/TaskList'
-import type { TaskFilter, View } from './view'
+import { WeekView } from './pages/WeekView'
+import type { TaskFilter, View, ViewName } from './view'
 
 function friendlyError(error: unknown, fallback: string): string {
   if (error instanceof Error) {
@@ -22,6 +32,7 @@ function friendlyError(error: unknown, fallback: string): string {
 export default function App() {
   const [tasks, setTasks] = useState<TaskWithSubtasks[]>([])
   const [courses, setCourses] = useState<Course[]>([])
+  const [settings, setSettings] = useState<SettingsView | null>(null)
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -49,13 +60,15 @@ export default function App() {
 
     void (async () => {
       try {
-        const [taskList, courseList] = await Promise.all([
+        const [taskList, courseList, settingsView] = await Promise.all([
           window.api.listTasks(),
-          window.api.listCourses()
+          window.api.listCourses(),
+          window.api.getSettings()
         ])
         if (!active) return
         setTasks(taskList)
         setCourses(courseList)
+        setSettings(settingsView)
       } catch (error) {
         if (active) setLoadError(friendlyError(error, '读取本地数据失败'))
       } finally {
@@ -79,6 +92,8 @@ export default function App() {
     setLoading(true)
     try {
       await reload()
+      const settingsView = await window.api.getSettings()
+      setSettings(settingsView)
     } catch (error) {
       setLoadError(friendlyError(error, '读取本地数据失败'))
     } finally {
@@ -159,6 +174,21 @@ export default function App() {
     [reload, showToast]
   )
 
+  const handleSaveSettings = useCallback(
+    async (input: SettingsInput): Promise<boolean> => {
+      try {
+        const saved = await window.api.saveSettings(input)
+        setSettings(saved)
+        showToast('设置已保存')
+        return true
+      } catch (error) {
+        showToast(friendlyError(error, '保存设置失败'), 'error')
+        return false
+      }
+    },
+    [showToast]
+  )
+
   const handleShowTasks = useCallback((filter: TaskFilter) => {
     setView({ name: 'tasks', filter })
   }, [])
@@ -171,13 +201,24 @@ export default function App() {
     setView({ name: 'task', id })
   }, [])
 
-  const active = view.name === 'dashboard' ? 'dashboard' : 'tasks'
+  const handleShowWeek = useCallback(() => {
+    setView({ name: 'week' })
+  }, [])
+
+  const active: ViewName =
+    view.name === 'dashboard' ||
+    view.name === 'smart' ||
+    view.name === 'week' ||
+    view.name === 'settings'
+      ? view.name
+      : 'tasks'
   const currentTask = view.name === 'task' ? tasks.find((task) => task.id === view.id) ?? null : null
   const editingTask =
     view.name === 'editor' && view.id !== undefined
       ? tasks.find((task) => task.id === view.id) ?? null
       : null
   const editorTaskId = view.name === 'editor' ? view.id : undefined
+  const editorNote = view.name === 'editor' ? view.note : undefined
 
   let page: ReactNode
   if (view.name === 'dashboard') {
@@ -186,11 +227,13 @@ export default function App() {
         tasks={tasks}
         courses={courses}
         loading={loading}
+        dailyMinutes={settings?.dailyMinutes ?? 120}
         onNewTask={handleNewTask}
         onLoadSample={handleLoadSample}
         onOpenTask={handleOpenTask}
         onToggleDone={handleToggleDone}
         onShowTasks={handleShowTasks}
+        onShowWeek={handleShowWeek}
       />
     )
   } else if (view.name === 'tasks') {
@@ -204,12 +247,35 @@ export default function App() {
         onToggleDone={handleToggleDone}
       />
     )
+  } else if (view.name === 'smart') {
+    page = (
+      <SmartInput
+        courses={courses}
+        settings={settings}
+        onSave={handleSave}
+        onGoSettings={() => setView({ name: 'settings' })}
+        onManual={(rawText) => setView({ name: 'editor', note: rawText })}
+      />
+    )
+  } else if (view.name === 'week') {
+    page = (
+      <WeekView
+        tasks={tasks}
+        dailyMinutes={settings?.dailyMinutes ?? 120}
+        onOpenTask={handleOpenTask}
+        onSmart={() => setView({ name: 'smart' })}
+        onNewTask={handleNewTask}
+      />
+    )
+  } else if (view.name === 'settings') {
+    page = <SettingsPage settings={settings} onSave={handleSaveSettings} />
   } else if (view.name === 'editor') {
     page = (
       <TaskEditor
         key={editorTaskId ?? 'new'}
         task={editingTask}
         courses={courses}
+        initialNote={editorNote}
         onCancel={() =>
           setView(
             editorTaskId !== undefined ? { name: 'task', id: editorTaskId } : { name: 'tasks' }

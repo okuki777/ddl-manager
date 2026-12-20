@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
 import { ArrowLeft, Pencil, Trash2 } from 'lucide-react'
 import {
@@ -7,7 +7,7 @@ import {
   remainingEstimateMinutes,
   subtaskProgress
 } from '@shared/logic'
-import type { TaskWithSubtasks } from '@shared/types'
+import type { Notice, TaskWithSubtasks } from '@shared/types'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { CourseChip, StatusBadge } from '../components/TaskBits'
 
@@ -38,6 +38,24 @@ export function TaskDetail({
 }: TaskDetailProps) {
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [notice, setNotice] = useState<Notice | null>(null)
+
+  useEffect(() => {
+    let active = true
+    if (!task.notice_id) {
+      setNotice(null)
+      return
+    }
+    window.api
+      .getNotice(task.notice_id)
+      .then((value) => {
+        if (active) setNotice(value)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [task.notice_id])
 
   const done = task.status === 'done'
   const progress = subtaskProgress(task.subtasks)
@@ -155,6 +173,16 @@ export function TaskDetail({
             </>
           )}
         </div>
+
+        {notice ? (
+          <details className="source-notice">
+            <summary>查看来源通知（AI 解析）</summary>
+            <pre>{notice.raw_text}</pre>
+            {notice.parse_status !== 'ok' ? (
+              <p className="source-note">当时 AI 只识别出了部分字段，请以你修改后的任务内容为准。</p>
+            ) : null}
+          </details>
+        ) : null}
 
         <div className="detail-actions">
           <button type="button" className="btn btn-ghost" onClick={onBack}>

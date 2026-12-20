@@ -119,6 +119,29 @@ export const statusLabels: Record<TaskStatus, string> = {
   done: '已完成'
 }
 
+export interface WeekDay {
+  date: string
+  label: string
+  weekday: string
+  isToday: boolean
+  isPast: boolean
+}
+
+/** 当前自然周（周一至周日）的 7 天。 */
+export function weekDays(now: Dayjs = dayjs()): WeekDay[] {
+  const start = startOfWeek(now)
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = start.add(index, 'day')
+    return {
+      date: day.format('YYYY-MM-DD'),
+      label: day.format('M月D日'),
+      weekday: `周${WEEKDAYS[day.day()]}`,
+      isToday: day.isSame(now, 'day'),
+      isPast: day.isBefore(now, 'day')
+    }
+  })
+}
+
 export interface SubtaskLike {
   done: number | boolean
   est_minutes: number | null

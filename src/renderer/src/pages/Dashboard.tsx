@@ -8,8 +8,10 @@ import {
   Inbox,
   Plus
 } from 'lucide-react'
+import { detectConflicts } from '@shared/conflicts'
 import { isOpen, sortTasks, summarize } from '@shared/logic'
 import type { Course, TaskWithSubtasks } from '@shared/types'
+import { ConflictList } from '../components/ConflictList'
 import { EmptyState } from '../components/EmptyState'
 import { CourseChip, TaskRow } from '../components/TaskBits'
 import type { TaskFilter } from '../view'
@@ -18,11 +20,13 @@ interface DashboardProps {
   tasks: TaskWithSubtasks[]
   courses: Course[]
   loading: boolean
+  dailyMinutes: number
   onNewTask: () => void
   onLoadSample: () => void | Promise<void>
   onOpenTask: (id: number) => void
   onToggleDone: (task: TaskWithSubtasks) => void
   onShowTasks: (filter: TaskFilter) => void
+  onShowWeek: () => void
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
@@ -31,11 +35,13 @@ export function Dashboard({
   tasks,
   courses,
   loading,
+  dailyMinutes,
   onNewTask,
   onLoadSample,
   onOpenTask,
   onToggleDone,
-  onShowTasks
+  onShowTasks,
+  onShowWeek
 }: DashboardProps) {
   const now = dayjs()
 
@@ -51,6 +57,7 @@ export function Dashboard({
   }
 
   const summary = summarize(tasks)
+  const conflicts = detectConflicts(tasks, dailyMinutes, now)
   const openTasks = sortTasks(tasks.filter(isOpen))
   const courseStats = courses
     .map((course) => {
@@ -140,6 +147,22 @@ export function Dashboard({
           </div>
         </button>
       </div>
+
+      {conflicts.length > 0 ? (
+        <section className="card card-pad conflict-card">
+          <div className="section-head">
+            <div>
+              <h2>时间冲突提醒</h2>
+              <p className="section-sub">由本地规则按截止时间和估时计算，不消耗 AI 调用</p>
+            </div>
+            <button type="button" className="link-btn" onClick={onShowWeek}>
+              查看一周计划
+              <ChevronRight size={15} />
+            </button>
+          </div>
+          <ConflictList conflicts={conflicts} />
+        </section>
+      ) : null}
 
       {tasks.length === 0 ? (
         <div className="onboarding card">

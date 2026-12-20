@@ -1,4 +1,14 @@
-import type { AppInfo, Course, TaskInput, TaskStatus, TaskWithSubtasks } from './types'
+import type {
+  AppInfo,
+  Course,
+  Notice,
+  ParseNoticeResult,
+  SettingsInput,
+  SettingsView,
+  TaskInput,
+  TaskStatus,
+  TaskWithSubtasks
+} from './types'
 
 /**
  * 主进程暴露给渲染进程的全部能力。
@@ -15,4 +25,10 @@ export interface DdlApi {
   setTaskStatus(id: number, status: TaskStatus): Promise<void>
   setSubtaskDone(id: number, done: boolean): Promise<void>
   loadSampleData(): Promise<{ ok: boolean; message?: string }>
+
+  // v0.2：AI 录入与设置
+  getSettings(): Promise<SettingsView>
+  saveSettings(input: SettingsInput): Promise<SettingsView>
+  parseNotice(text: string): Promise<ParseNoticeResult>
+  getNotice(id: number): Promise<Notice | null>
 }

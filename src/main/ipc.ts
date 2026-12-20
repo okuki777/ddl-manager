@@ -1,6 +1,15 @@
 import { ipcMain } from 'electron'
-import type { TaskInput, TaskStatus } from '../shared/types'
+import dayjs from 'dayjs'
+import type {
+  ParseNoticeResult,
+  SettingsInput,
+  TaskInput,
+  TaskStatus
+} from '../shared/types'
+import { parseNoticeText, type ParseContext } from './ai'
 import type { DbService } from './db'
+
+const MAX_NOTICE_LENGTH = 8000
 
 export function registerIpc(
   service: DbService,
@@ -25,4 +34,69 @@ export function registerIpc(
   )
 
   ipcMain.handle('data:loadSample', () => service.loadSampleData())
+
+  // v0.2：设置与 AI 解析
+  ipcMain.handle('settings:get', () => service.getSettingsView())
+  ipcMain.handle('settings:save', (_event, input: SettingsInput) =>
+    service.saveSettings(input ?? {})
+  )
+
+  ipcMain.handle('notices:get', (_event, id: number) => service.getNotice(id))
+
+  ipcMain.handle(
+    'ai:parseNotice',
+    async (_event, rawText: unknown): Promise<ParseNoticeResult> => {
+      const text = typeof rawText === 'string' ? rawText.trim() : ''
+      if (!text) throw new Error('请先粘贴一条课程通知')
+      if (text.length > MAX_NOTICE_LENGTH) {
+        throw new Error(`通知内容太长了，请截取到 ${MAX_NOTICE_LENGTH} 字以内`)
+      }
+
+      const config = service.getModelConfig()
+      if (!config.apiKey) {
+        return {
+          ok: false,
+          error: { kind: 'config', message: '还没有配置 API Key，请先到「设置」里填写。' }
+        }
+      }
+      if (!config.apiBase || !config.model) {
+        return {
+          ok: false,
+          error: { kind: 'config', message: 'API 地址或模型名没有填写完整，请先到「设置」里补充。' }
+        }
+      }
+
+      const now = dayjs()
+      const context: ParseContext = {
+        now: now.format('YYYY-MM-DDTHH:mm:ss'),
+        courses: service.listCourses().map((course) => course.name)
+      }
+      const result = await parseNoticeText(text, context, config)
+
+      if (result.ok) {
+        const partial = result.data.missing_fields.length > 0 || !result.data.due_at
+        const noticeId = service.createNotice({
+          rawText: text,
+          parsedJson: JSON.stringify(result.data),
+          parseStatus: partial ? 'partial' : 'ok',
+          model: config.model,
+          errorMessage: null
+        })
+        return { noticeId, ok: true, data: result.data }
+      }
+
+      const noticeId = service.createNotice({
+        rawText: text,
+        parsedJson: null,
+        parseStatus: 'failed',
+        model: config.model,
+        errorMessage: result.message
+      })
+      return {
+        noticeId,
+        ok: false,
+        error: { kind: result.kind, message: result.message }
+      }
+    }
+  )
 }

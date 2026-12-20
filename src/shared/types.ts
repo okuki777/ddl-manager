@@ -84,7 +84,7 @@ export interface ParsedNotice {
 }
 
 export interface ParseNoticeResult {
-  noticeId: number
+  noticeId?: number
   ok: boolean
   data?: ParsedNotice
   error?: {

@@ -137,3 +137,65 @@ describe('数据库基础能力', () => {
     expect(service.getSetting('model', 'deepseek-chat')).toBe('test-model')
   })
 })
+
+describe('通知与设置', () => {
+  it('通知记录保存原文、解析结果与状态', () => {
+    const { service } = setup()
+    const id = service.createNotice({
+      rawText: '下周五前交大作业',
+      parsedJson: '{"title":"大作业"}',
+      parseStatus: 'ok',
+      model: 'mock-model',
+      errorMessage: null
+    })
+    expect(id).toBeGreaterThan(0)
+    expect(service.getNotice(id)).toMatchObject({
+      raw_text: '下周五前交大作业',
+      parsed_json: '{"title":"大作业"}',
+      parse_status: 'ok',
+      model: 'mock-model',
+      error_message: null
+    })
+    expect(service.getNotice(99999)).toBeNull()
+  })
+
+  it('设置默认值正确，保存后不返回完整 Key', () => {
+    const { service } = setup()
+    expect(service.getSettingsView()).toEqual({
+      apiBase: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKeySet: false,
+      apiKeyLast4: null,
+      dailyMinutes: 120
+    })
+
+    const saved = service.saveSettings({
+      apiBase: 'http://127.0.0.1:18765/v1/',
+      model: 'mock',
+      apiKey: 'sk-test-123456',
+      dailyMinutes: 90
+    })
+    expect(saved).toEqual({
+      apiBase: 'http://127.0.0.1:18765/v1',
+      model: 'mock',
+      apiKeySet: true,
+      apiKeyLast4: '3456',
+      dailyMinutes: 90
+    })
+    expect('apiKey' in saved).toBe(false)
+
+    // 留空 Key 表示不修改
+    const kept = service.saveSettings({ apiKey: '' })
+    expect(kept.apiKeySet).toBe(true)
+    expect(kept.apiKeyLast4).toBe('3456')
+    expect(service.getModelConfig().apiKey).toBe('sk-test-123456')
+  })
+
+  it('设置非法值时拒绝保存', () => {
+    const { service } = setup()
+    expect(() => service.saveSettings({ apiBase: 'ftp://example.com' })).toThrow('API 地址')
+    expect(() => service.saveSettings({ model: '   ' })).toThrow('模型名')
+    expect(() => service.saveSettings({ dailyMinutes: 10 })).toThrow('每天可投入时间')
+    expect(() => service.saveSettings({ dailyMinutes: 1000 })).toThrow('每天可投入时间')
+  })
+})

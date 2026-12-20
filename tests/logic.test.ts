@@ -10,7 +10,8 @@ import {
   sortTasks,
   startOfWeek,
   subtaskProgress,
-  summarize
+  summarize,
+  weekDays
 } from '@shared/logic'
 import type { Priority, TaskStatus } from '@shared/types'
 
@@ -30,6 +31,22 @@ describe('周范围', () => {
   it('周日仍属于本周', () => {
     const sunday = dayjs('2025-11-09T10:00:00')
     expect(startOfWeek(sunday).format('YYYY-MM-DD')).toBe('2025-11-03')
+  })
+
+  it('一周视图返回周一到周日，并标记今天与过去的日期', () => {
+    const days = weekDays(NOW)
+    expect(days.map((day) => day.date)).toEqual([
+      '2025-11-03',
+      '2025-11-04',
+      '2025-11-05',
+      '2025-11-06',
+      '2025-11-07',
+      '2025-11-08',
+      '2025-11-09'
+    ])
+    expect(days[2]).toMatchObject({ weekday: '周三', isToday: true, isPast: false })
+    expect(days[0].isPast).toBe(true)
+    expect(days[3].isPast).toBe(false)
   })
 })
 

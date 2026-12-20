@@ -11,7 +11,11 @@ const api: DdlApi = {
   deleteTask: (id) => ipcRenderer.invoke('tasks:delete', id),
   setTaskStatus: (id, status) => ipcRenderer.invoke('tasks:setStatus', id, status),
   setSubtaskDone: (id, done) => ipcRenderer.invoke('subtasks:setDone', id, done),
-  loadSampleData: () => ipcRenderer.invoke('data:loadSample')
+  loadSampleData: () => ipcRenderer.invoke('data:loadSample'),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (input) => ipcRenderer.invoke('settings:save', input),
+  parseNotice: (text) => ipcRenderer.invoke('ai:parseNotice', text),
+  getNotice: (id) => ipcRenderer.invoke('notices:get', id)
 }
 
 contextBridge.exposeInMainWorld('api', api)

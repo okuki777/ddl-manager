@@ -1,5 +1,13 @@
-// 开发期自测脚本：连接 Electron 的远程调试端口，检查界面并截图。
-// 用法：node scripts/verify-ui.mjs [输出目录]
+// 开发期界面自测脚本：连接 Electron 远程调试端口，检查 v0.2 的主要界面并截图。
+//
+// 前置条件：
+//   1. 启动本地模拟接口：node scripts/mock-ai-server.mjs
+//   2. 使用一个全新的数据库启动构建后的应用，例如：
+//      DDL_DB_PATH=...dev-v2.db DDL_USER_DATA_DIR=... .\\node_modules\\electron\\cli.js --no-sandbox --remote-debugging-port=9222 .
+//   3. node scripts/verify-ui.mjs [输出目录]
+//
+// 脚本会：载入示例数据 → 检查冲突提醒 → 打开一周计划 → 在设置里填入模拟接口 →
+// 智能录入示例通知 → 解析 → 确认保存 → 打开任务详情中的来源通知。
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -7,17 +15,19 @@ const port = process.env.CDP_PORT || '9222'
 const outDir = process.argv[2] || path.resolve('.dev-data', 'shots')
 fs.mkdirSync(outDir, { recursive: true })
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 async function getTarget() {
   for (let i = 0; i < 30; i += 1) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/list`)
       const targets = await res.json()
-      const page = targets.find((t) => t.type === 'page' && t.url.includes('index.html'))
+      const page = targets.find((target) => target.type === 'page' && target.url.includes('index.html'))
       if (page) return page
     } catch {
-      // app 还没启动完成
+      // 应用还没启动完成
     }
-    await new Promise((r) => setTimeout(r, 500))
+    await sleep(500)
   }
   throw new Error('没有找到 Electron 页面 target')
 }
@@ -50,7 +60,7 @@ function connect(url) {
         else res(msg.result)
       }
     })
-    ws.addEventListener('error', (err) => reject(new Error(`WebSocket 错误：${err.message || err.type}`)))
+    ws.addEventListener('error', (event) => reject(new Error(`WebSocket 错误：${event.type}`)))
   })
 }
 
@@ -70,48 +80,167 @@ async function screenshot(client, name) {
   const result = await client.send('Page.captureScreenshot', { format: 'png' })
   const file = path.join(outDir, name)
   fs.writeFileSync(file, Buffer.from(result.data, 'base64'))
-  console.log('screenshot:', file)
+  console.log('截图:', file)
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
 const target = await getTarget()
-console.log('target:', target.title, target.url)
+console.log('页面:', target.title, target.url)
 const client = await connect(target.webSocketDebuggerUrl)
-
 await client.send('Runtime.enable')
-await sleep(800)
+await client.send('Page.enable')
+await sleep(900)
 
-const text = await evaluate(client, 'document.body.innerText.slice(0, 400)')
-console.log('--- page text ---')
-console.log(text)
+const pageText = () => evaluate(client, 'document.body.innerText')
+const includesText = async (text) => (await pageText()).includes(text)
 
+async function waitForText(text, timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      if (await includesText(text)) return true
+    } catch {
+      // 页面正在刷新
+    }
+    await sleep(250)
+  }
+  return false
+}
+
+async function clickByText(selector, text) {
+  const clicked = await evaluate(
+    client,
+    `(() => {
+      const element = [...document.querySelectorAll(${JSON.stringify(selector)})]
+        .find((node) => (node.textContent || '').includes(${JSON.stringify(text)}));
+      if (!element) return false;
+      element.click();
+      return true;
+    })()`
+  )
+  if (!clicked) throw new Error(`没有找到可点击的元素：${selector} 包含「${text}」`)
+  return clicked
+}
+
+async function setInput(selector, index, value) {
+  const ok = await evaluate(
+    client,
+    `(() => {
+      const element = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
+      if (!element) return false;
+      const prototype = element instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, 'value').set;
+      setter.call(element, ${JSON.stringify(value)});
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`
+  )
+  if (!ok) throw new Error(`没有找到输入框：${selector}[${index}]`)
+  await sleep(120)
+}
+
+// 1. 首次打开
+console.log('\n--- 首次打开 ---')
+console.log((await pageText()).slice(0, 260))
 await screenshot(client, '01-empty.png')
 
-// 载入示例数据
-const clicked = await evaluate(
-  client,
-  `(() => { const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('载入示例数据')); if (!b) return false; b.click(); return true })()`
-)
-console.log('clicked sample button:', clicked)
-await sleep(1200)
-console.log('--- dashboard text after sample ---')
-console.log(await evaluate(client, 'document.body.innerText.slice(0, 500)'))
-await screenshot(client, '02-dashboard.png')
+// 2. 载入示例数据
+if (await includesText('载入示例数据')) {
+  await clickByText('button', '载入示例数据')
+  await waitForText('接下来要做')
+  await sleep(400)
+}
+console.log('\n--- 仪表盘 ---')
+const dashboardText = await pageText()
+if (!dashboardText.includes('时间冲突提醒')) throw new Error('仪表盘没有显示冲突提醒')
+console.log(dashboardText.slice(0, 600))
+await screenshot(client, '02-dashboard-conflicts.png')
 
-// 打开全部任务
-await evaluate(
-  client,
-  `(() => { const b = [...document.querySelectorAll('button')].find(x => x.textContent.includes('全部任务')); b?.click(); return !!b })()`
-)
+// 3. 一周计划
+await clickByText('.nav-item', '一周计划')
+await waitForText('这一周的截止日期')
+await sleep(300)
+const weekText = await pageText()
+if (!weekText.includes('冲突与风险')) throw new Error('一周计划没有显示冲突与风险')
+console.log('\n--- 一周计划 ---')
+console.log(weekText.slice(0, 500))
+await screenshot(client, '03-week.png')
+
+// 4. 设置页
+await clickByText('.nav-item', '设置')
+await waitForText('让 AI 读懂你的通知')
+await sleep(300)
+await screenshot(client, '04-settings-before.png')
+
+// 填入本地 mock 服务
+await setInput('input.input', 0, 'http://127.0.0.1:18765/v1')
+await setInput('input.input', 1, 'mock-model')
+await setInput('input.input', 2, 'sk-demo-key-1234')
+await setInput('input.input', 3, '120')
+await clickByText('button', '保存设置')
+if (!(await waitForText('已配置 Key'))) throw new Error('设置保存后没有显示已配置 Key')
+await sleep(300)
+await screenshot(client, '05-settings-saved.png')
+
+// 5. 智能录入
+await clickByText('.nav-item', '智能录入')
+await waitForText('粘贴课程通知')
+await clickByText('button', '填入示例通知')
+await sleep(300)
+await screenshot(client, '06-smart-input.png')
+
+await clickByText('button', '开始解析')
+const parsedOk = await waitForText('确认解析结果', 15000)
+if (!parsedOk) {
+  console.log('\n--- 解析失败时的页面 ---')
+  console.log(await pageText())
+  throw new Error('智能录入没有显示确认页')
+}
+await sleep(400)
+console.log('\n--- 确认解析结果 ---')
+console.log((await pageText()).slice(0, 900))
+await screenshot(client, '07-smart-confirm.png')
+
+// 6. 确认保存
+await clickByText('button', '确认保存为任务')
+if (!(await waitForText('查看来源通知', 10000))) {
+  console.log(await pageText())
+  throw new Error('保存后没有进入任务详情')
+}
 await sleep(500)
-await screenshot(client, '03-tasks.png')
+await screenshot(client, '08-task-detail.png')
 
-// 打开第一个任务详情
-await evaluate(client, `document.querySelector('.task-row')?.click()`)
+// 展开来源通知
+await evaluate(client, `document.querySelector('.source-notice summary')?.click()`)
+await sleep(300)
+await screenshot(client, '09-source-notice.png')
+
+// 7. 回到仪表盘
+await clickByText('.nav-item', '仪表盘')
+await waitForText('今天，先做哪一件事？')
 await sleep(500)
-await screenshot(client, '04-detail.png')
-console.log('--- detail text ---')
-console.log(await evaluate(client, 'document.body.innerText.slice(0, 400)'))
+await screenshot(client, '10-dashboard-after.png')
 
+// 8. 失败路径：模拟接口返回非 JSON，应保留原文并允许改为手动填写
+await clickByText('.nav-item', '智能录入')
+await waitForText('粘贴课程通知')
+await setInput('textarea.notice-textarea', 0, '【测试】[模拟解析失败] 下周五前交报告')
+await clickByText('button', '开始解析')
+if (!(await waitForText('这次没能看懂通知', 15000))) {
+  console.log(await pageText())
+  throw new Error('解析失败后没有显示降级提示')
+}
+await sleep(300)
+await screenshot(client, '11-parse-error.png')
+
+await clickByText('button', '改为手动填写')
+if (!(await waitForText('记下一个新的截止日期'))) throw new Error('没有进入手动填写页')
+await sleep(300)
+const noteValue = await evaluate(client, `document.querySelector('.editor-form textarea')?.value || ''`)
+if (!noteValue.includes('[模拟解析失败]')) throw new Error('手动填写页没有带上原文')
+await screenshot(client, '12-manual-fallback.png')
+console.log('\n失败路径检查通过：解析失败后原文保留，并可改为手动填写。')
+
+console.log('\n全部界面检查通过。')
 client.close()

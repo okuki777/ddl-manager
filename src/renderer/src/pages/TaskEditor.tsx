@@ -12,6 +12,7 @@ import type {
 interface TaskEditorProps {
   task?: TaskWithSubtasks | null
   courses: Course[]
+  initialNote?: string
   onCancel: () => void
   onSave: (input: TaskInput, id?: number) => Promise<boolean>
 }
@@ -23,7 +24,7 @@ interface EditorSubtask {
   done: boolean
 }
 
-export function TaskEditor({ task, courses, onCancel, onSave }: TaskEditorProps) {
+export function TaskEditor({ task, courses, initialNote, onCancel, onSave }: TaskEditorProps) {
   const [title, setTitle] = useState(task?.title ?? '')
   const [courseName, setCourseName] = useState(task?.course_name ?? '')
   const [dueDate, setDueDate] = useState(task?.due_at ? task.due_at.slice(0, 10) : '')
@@ -32,7 +33,7 @@ export function TaskEditor({ task, courses, onCancel, onSave }: TaskEditorProps)
   )
   const [priority, setPriority] = useState<Priority>(task?.priority ?? 'medium')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? 'todo')
-  const [note, setNote] = useState(task?.note ?? '')
+  const [note, setNote] = useState(initialNote ?? task?.note ?? '')
   const [subtasks, setSubtasks] = useState<EditorSubtask[]>(() =>
     (task?.subtasks ?? []).map((subtask, index) => ({
       key: index,

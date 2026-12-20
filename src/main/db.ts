@@ -5,18 +5,26 @@ import dayjs from 'dayjs'
 import { DUE_FORMAT } from '../shared/logic'
 import type {
   Course,
+  Notice,
+  ParseStatus,
+  Priority,
+  SettingsInput,
+  SettingsView,
   Subtask,
   SubtaskInput,
   Task,
   TaskInput,
   TaskStatus,
-  TaskWithSubtasks,
-  Priority
+  TaskWithSubtasks
 } from '../shared/types'
 
 export type AppDatabase = Database.Database
 
 const COLORS = ['#5B5BF5', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#14B8A6']
+
+const DEFAULT_API_BASE = 'https://api.deepseek.com'
+const DEFAULT_MODEL = 'deepseek-chat'
+const DEFAULT_DAILY_MINUTES = 120
 
 export interface CourseInput {
   id?: number
@@ -24,6 +32,20 @@ export interface CourseInput {
   teacher?: string | null
   color?: string | null
   archived?: boolean
+}
+
+export interface NoticeInput {
+  rawText: string
+  parsedJson: string | null
+  parseStatus: ParseStatus
+  model: string | null
+  errorMessage: string | null
+}
+
+export interface ModelConfig {
+  apiBase: string
+  model: string
+  apiKey: string
 }
 
 export interface DbService {
@@ -39,6 +61,11 @@ export interface DbService {
   loadSampleData(): { ok: boolean; message?: string }
   getSetting(key: string, fallback: string): string
   setSetting(key: string, value: string): void
+  createNotice(input: NoticeInput): number
+  getNotice(id: number): Notice | null
+  getModelConfig(): ModelConfig
+  getSettingsView(): SettingsView
+  saveSettings(input: SettingsInput): SettingsView
 }
 
 interface TaskRow {
@@ -328,6 +355,15 @@ export function createDbService(db: AppDatabase): DbService {
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   )
 
+  const insertNoticeStmt = db.prepare(
+    `INSERT INTO notices (raw_text, parsed_json, parse_status, model, error_message, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+  const getNoticeStmt = db.prepare(
+    `SELECT id, raw_text, parsed_json, parse_status, model, error_message, created_at
+     FROM notices WHERE id = ?`
+  )
+
   function listCourses(): Course[] {
     return listCoursesStmt.all() as Course[]
   }
@@ -527,6 +563,72 @@ export function createDbService(db: AppDatabase): DbService {
     setSettingStmt.run(key, value)
   }
 
+  function createNotice(input: NoticeInput): number {
+    const result = insertNoticeStmt.run(
+      input.rawText,
+      input.parsedJson,
+      input.parseStatus,
+      input.model,
+      input.errorMessage,
+      nowText()
+    )
+    return Number(result.lastInsertRowid)
+  }
+
+  function getNotice(id: number): Notice | null {
+    return (getNoticeStmt.get(id) as Notice | undefined) ?? null
+  }
+
+  function getModelConfig(): ModelConfig {
+    return {
+      apiBase: getSetting('apiBase', DEFAULT_API_BASE),
+      model: getSetting('model', DEFAULT_MODEL),
+      apiKey: getSetting('apiKey', '')
+    }
+  }
+
+  function getSettingsView(): SettingsView {
+    const config = getModelConfig()
+    const daily = Math.round(Number(getSetting('dailyMinutes', String(DEFAULT_DAILY_MINUTES))))
+    const key = config.apiKey
+    return {
+      apiBase: config.apiBase,
+      model: config.model,
+      apiKeySet: Boolean(key),
+      apiKeyLast4: key ? key.slice(-4) : null,
+      dailyMinutes:
+        Number.isFinite(daily) && daily >= 30 && daily <= 720 ? daily : DEFAULT_DAILY_MINUTES
+    }
+  }
+
+  function saveSettings(input: SettingsInput): SettingsView {
+    if (input.apiBase !== undefined) {
+      const apiBase = input.apiBase.trim().replace(/\/+$/, '')
+      if (!/^https?:\/\/\S+$/i.test(apiBase)) {
+        throw new Error('API 地址需要以 http:// 或 https:// 开头')
+      }
+      setSetting('apiBase', apiBase)
+    }
+    if (input.model !== undefined) {
+      const model = input.model.trim()
+      if (!model) throw new Error('模型名不能为空')
+      setSetting('model', model)
+    }
+    if (input.dailyMinutes !== undefined) {
+      const daily = Math.round(Number(input.dailyMinutes))
+      if (!Number.isFinite(daily) || daily < 30 || daily > 720) {
+        throw new Error('每天可投入时间需要在 30~720 分钟之间')
+      }
+      setSetting('dailyMinutes', String(daily))
+    }
+    if (input.apiKey !== undefined) {
+      const key = input.apiKey.trim()
+      // 留空表示不修改已保存的 Key
+      if (key) setSetting('apiKey', key)
+    }
+    return getSettingsView()
+  }
+
   return {
     listCourses,
     saveCourse,
@@ -539,6 +641,11 @@ export function createDbService(db: AppDatabase): DbService {
     setSubtaskDone,
     loadSampleData,
     getSetting,
-    setSetting
+    setSetting,
+    createNotice,
+    getNotice,
+    getModelConfig,
+    getSettingsView,
+    saveSettings
   }
 }

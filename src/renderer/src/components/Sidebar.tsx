@@ -1,8 +1,17 @@
-import { CheckCheck, Database, LayoutDashboard, ListTodo, Plus } from 'lucide-react'
-import type { View } from '../view'
+import {
+  CalendarRange,
+  CheckCheck,
+  Database,
+  LayoutDashboard,
+  ListTodo,
+  Plus,
+  Settings,
+  Sparkles
+} from 'lucide-react'
+import type { View, ViewName } from '../view'
 
 interface SidebarProps {
-  active: 'dashboard' | 'tasks'
+  active: ViewName
   version: string
   onNavigate: (view: View) => void
   onNew: () => void
@@ -43,9 +52,33 @@ export function Sidebar({ active, version, onNavigate, onNew }: SidebarProps) {
           <ListTodo size={17} />
           全部任务
         </button>
+        <button
+          type="button"
+          className={`nav-item ${active === 'smart' ? 'active' : ''}`}
+          onClick={() => onNavigate({ name: 'smart' })}
+        >
+          <Sparkles size={17} />
+          智能录入
+        </button>
+        <button
+          type="button"
+          className={`nav-item ${active === 'week' ? 'active' : ''}`}
+          onClick={() => onNavigate({ name: 'week' })}
+        >
+          <CalendarRange size={17} />
+          一周计划
+        </button>
       </nav>
 
       <div className="sidebar-foot">
+        <button
+          type="button"
+          className={`nav-item ${active === 'settings' ? 'active' : ''}`}
+          onClick={() => onNavigate({ name: 'settings' })}
+        >
+          <Settings size={17} />
+          设置
+        </button>
         <div className="local-card">
           <Database size={16} />
           <div>

@@ -1,6 +1,6 @@
 {
   "name": "ddl-manager",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DDL 管家 —— 把课程通知变成可执行的任务清单",
   "main": "out/main/index.js",
   "author": "okuki",
@@ -19,7 +19,8 @@
     "dayjs": "^1.11.23",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
