@@ -6,6 +6,9 @@ directories:
 files:
   - out/**/*
   - package.json
+extraFiles:
+  - from: build/启动 DDL 管家.cmd
+    to: "启动 DDL 管家.cmd"
 asarUnpack:
   - "**/node_modules/better-sqlite3/**"
 npmRebuild: false
@@ -22,3 +25,4 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   shortcutName: DDL 管家
+  include: build/installer.nsh
