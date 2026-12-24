@@ -4,7 +4,6 @@ import {
   dialog,
   Menu,
   nativeImage,
-  Notification,
   shell,
   Tray
 } from 'electron'
@@ -14,6 +13,7 @@ import { createDbService, openDatabase } from './db'
 import type { DbService } from './db'
 import { registerIpc } from './ipc'
 import { ReminderManager } from './reminders'
+import { ToastManager } from './toastManager'
 
 const APP_USER_MODEL_ID = 'com.okuki.ddlmanager'
 const startHidden = process.argv.includes('--hidden')
@@ -70,70 +70,10 @@ const dbPath = process.env.DDL_DB_PATH || path.join(app.getPath('userData'), 'dd
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
-let trayIcon: ReturnType<typeof nativeImage.createFromPath> | null = null
 let service: DbService | null = null
 let reminderManager: ReminderManager | null = null
+let toastManager: ToastManager | null = null
 let isQuitting = false
-let trayHintShown = false
-const transientNotifications = new Set<Notification>()
-
-function notifyViaTray(title: string, body: string): boolean {
-  if (!tray) return false
-  try {
-    tray.displayBalloon(
-      trayIcon
-        ? {
-            title,
-            content: body,
-            icon: trayIcon,
-            iconType: 'custom',
-            largeIcon: true,
-            respectQuietTime: true
-          }
-        : {
-            title,
-            content: body,
-            iconType: 'info',
-            largeIcon: true,
-            respectQuietTime: true
-          }
-    )
-    return true
-  } catch {
-    return false
-  }
-}
-
-function showSimpleNotification(title: string, body: string): void {
-  const fallback = (): void => {
-    notifyViaTray(title, body)
-  }
-
-  try {
-    if (Notification.isSupported()) {
-      const notification = new Notification({ title, body })
-      transientNotifications.add(notification)
-      const cleanup = (): void => {
-        transientNotifications.delete(notification)
-      }
-      notification.on('click', () => {
-        cleanup()
-        showMainWindow()
-      })
-      notification.on('close', cleanup)
-      notification.on('failed', () => {
-        cleanup()
-        fallback()
-      })
-      notification.show()
-      return
-    }
-  } catch {
-    // 系统通知不可用时改用托盘气泡
-  }
-
-  fallback()
-}
 
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -178,13 +118,6 @@ function createWindow(showOnReady: boolean): BrowserWindow {
     if (!remindersEnabled) return
     event.preventDefault()
     window.hide()
-    if (!trayHintShown) {
-      trayHintShown = true
-      showSimpleNotification(
-        'DDL 管家仍在后台运行',
-        '截止提醒已开启。右键通知区域图标可以退出。'
-      )
-    }
   })
 
   window.on('closed', () => {
@@ -224,7 +157,6 @@ function createTray(): void {
       break
     }
   }
-  trayIcon = icon
 
   try {
     tray = new Tray(icon)
@@ -269,16 +201,9 @@ if (!gotSingleInstanceLock) {
       const dbService = createDbService(db)
       service = dbService
 
-      const manager = new ReminderManager(
-        dbService,
-        (reminders) => {
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('reminders:due', reminders)
-          }
-        },
-        showMainWindow,
-        notifyViaTray
-      )
+      const toasts = new ToastManager(showMainWindow)
+      toastManager = toasts
+      const manager = new ReminderManager(dbService, (reminders) => toasts.enqueue(reminders))
       reminderManager = manager
 
       registerIpc(dbService, { version: app.getVersion(), dbPath }, {
@@ -311,6 +236,7 @@ if (!gotSingleInstanceLock) {
 app.on('before-quit', () => {
   isQuitting = true
   reminderManager?.stop()
+  toastManager?.dispose()
 })
 
 app.on('window-all-closed', () => {

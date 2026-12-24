@@ -134,6 +134,15 @@ export interface ReminderTestResult {
   supported: boolean
 }
 
+/** 传给独立悬浮提醒窗口的数据。 */
+export interface ReminderToastPayload {
+  reminder: DeadlineReminder
+  pendingCount: number
+  durationMs: number
+}
+
+export type ToastAction = 'view' | 'dismiss'
+
 export interface BackupCourse {
   name: string
   teacher: string | null

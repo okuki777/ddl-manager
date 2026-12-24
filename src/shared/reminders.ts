@@ -3,6 +3,9 @@ import type { DeadlineReminder, TaskWithSubtasks } from './types'
 /** 超过截止时间这么久之后不再补发提醒，避免刚开启功能时被很久以前的任务刷屏。 */
 export const REMINDER_OVERDUE_GRACE_MS = 24 * 60 * 60 * 1000
 
+/** 右下角悬浮提醒的展示时长。 */
+export const REMINDER_TOAST_DURATION_MS = 8000
+
 /**
  * 计算当前时刻应该提醒的任务。
  * - 只看未完成、有截止时间的任务；

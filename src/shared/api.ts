@@ -1,17 +1,18 @@
 import type {
   AppInfo,
   Course,
-  DeadlineReminder,
   ExportDataResult,
   ImportDataResult,
   Notice,
   ParseNoticeResult,
   ReminderTestResult,
+  ReminderToastPayload,
   SettingsInput,
   SettingsView,
   TaskInput,
   TaskStatus,
-  TaskWithSubtasks
+  TaskWithSubtasks,
+  ToastAction
 } from './types'
 
 /**
@@ -41,8 +42,9 @@ export interface DdlApi {
   importData(): Promise<ImportDataResult>
   clearAllData(): Promise<{ ok: boolean }>
 
-  // v0.4：截止提醒
-  /** 注册主进程推送的截止提醒；由于主窗口会长期存在，只需注册一次。 */
-  onDeadlineReminders(callback: (reminders: DeadlineReminder[]) => void): void
+  // v0.4：截止提醒（独立的非聚焦悬浮窗口）
+  /** 悬浮提醒窗口注册数据回调；只需注册一次。 */
+  onToastData(callback: (payload: ReminderToastPayload) => void): void
+  toastAction(action: ToastAction): Promise<void>
   sendTestReminder(): Promise<ReminderTestResult>
 }

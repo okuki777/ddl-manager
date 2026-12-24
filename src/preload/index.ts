@@ -1,5 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DdlApi } from '../shared/api'
+import type { ReminderToastPayload } from '../shared/types'
+
+// 悬浮提醒窗口可能在 React 注册回调之前就收到主进程数据；先在 preload 里缓存一条，
+// 等窗口登记回调后立即补发，避免第一条提醒丢失。
+let pendingToastPayload: ReminderToastPayload | null = null
+let toastDataCallback: ((payload: ReminderToastPayload) => void) | null = null
+
+ipcRenderer.on('toast:data', (_event, payload: ReminderToastPayload) => {
+  if (toastDataCallback) {
+    toastDataCallback(payload)
+  } else {
+    pendingToastPayload = payload
+  }
+})
 
 const api: DdlApi = {
   getAppInfo: () => ipcRenderer.invoke('app:info'),
@@ -21,9 +35,15 @@ const api: DdlApi = {
   importData: () => ipcRenderer.invoke('data:import'),
   clearAllData: () => ipcRenderer.invoke('data:clearAll'),
 
-  onDeadlineReminders: (callback) => {
-    ipcRenderer.on('reminders:due', (_event, reminders) => callback(reminders))
+  onToastData: (callback) => {
+    toastDataCallback = callback
+    if (pendingToastPayload) {
+      const payload = pendingToastPayload
+      pendingToastPayload = null
+      callback(payload)
+    }
   },
+  toastAction: (action) => ipcRenderer.invoke('toast:action', action),
   sendTestReminder: () => ipcRenderer.invoke('reminders:test')
 }
 

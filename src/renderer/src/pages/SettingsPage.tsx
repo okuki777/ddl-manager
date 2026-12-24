@@ -134,9 +134,9 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
       if (!result.ok) {
         setReminderTestMessage('测试提醒发送失败，请稍后重试。')
       } else if (result.supported) {
-        setReminderTestMessage('测试提醒已发送：请看应用内弹窗和系统通知。')
+        setReminderTestMessage('测试提醒已发送：屏幕右下角会滑出悬浮提醒，不会抢焦点。')
       } else {
-        setReminderTestMessage('测试提醒已显示在应用内；当前系统不支持桌面通知。')
+        setReminderTestMessage('测试提醒未能显示：悬浮提醒窗口不可用。')
       }
     } catch (error) {
       setReminderTestMessage(friendlyError(error, '发送测试提醒失败'))
@@ -315,7 +315,7 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
                 启动与截止提醒
               </h2>
               <p className="section-sub">
-                自启动时只驻留系统通知区域，不弹出桌面窗口；到截止时间前用弹窗和系统通知提醒。
+                自启动时只驻留系统通知区域，不弹出桌面窗口；到点会在屏幕右下角滑出悬浮提醒，不抢占当前应用的焦点。
               </p>
             </div>
           </div>
@@ -330,7 +330,7 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
               <span>
                 <strong>开启截止提醒</strong>
                 <span className="hint">
-                  开启后，关闭主窗口会隐藏到系统通知区域继续运行（右键托盘图标可退出）；到点通过系统通知和应用内弹窗提醒。
+                  开启后，关闭主窗口会隐藏到系统通知区域继续运行（右键托盘图标可退出）；到点会在屏幕右下角滑出类似 Steam 的悬浮提醒，不会挡住或打断你正在使用的应用。
                 </span>
               </span>
             </label>
@@ -378,7 +378,7 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
                   <BellRing size={15} />
                   发送测试提醒
                 </button>
-                <span className="hint">同时测试应用内弹窗与系统通知，不会写入任务或提醒记录。</span>
+                <span className="hint">测试右下角悬浮提醒；不会写入任务或提醒记录。</span>
               </div>
             </div>
 
