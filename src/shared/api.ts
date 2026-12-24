@@ -1,10 +1,12 @@
 import type {
   AppInfo,
   Course,
+  DeadlineReminder,
   ExportDataResult,
   ImportDataResult,
   Notice,
   ParseNoticeResult,
+  ReminderTestResult,
   SettingsInput,
   SettingsView,
   TaskInput,
@@ -38,4 +40,9 @@ export interface DdlApi {
   exportData(): Promise<ExportDataResult>
   importData(): Promise<ImportDataResult>
   clearAllData(): Promise<{ ok: boolean }>
+
+  // v0.4：截止提醒
+  /** 注册主进程推送的截止提醒；由于主窗口会长期存在，只需注册一次。 */
+  onDeadlineReminders(callback: (reminders: DeadlineReminder[]) => void): void
+  sendTestReminder(): Promise<ReminderTestResult>
 }

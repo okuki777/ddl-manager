@@ -29,6 +29,9 @@ const COLORS = ['#5B5BF5', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6'
 const DEFAULT_API_BASE = 'https://api.deepseek.com'
 const DEFAULT_MODEL = 'deepseek-chat'
 const DEFAULT_DAILY_MINUTES = 120
+const DEFAULT_REMINDER_LEAD_MINUTES = 60
+const MIN_REMINDER_LEAD_MINUTES = 5
+const MAX_REMINDER_LEAD_MINUTES = 4320
 
 export interface CourseInput {
   id?: number
@@ -70,6 +73,8 @@ export interface DbService {
   getModelConfig(): ModelConfig
   getSettingsView(): SettingsView
   saveSettings(input: SettingsInput): SettingsView
+  hasReminderFired(key: string): boolean
+  logReminder(key: string, taskId: number): void
   exportBackup(): BackupData
   importBackup(data: BackupData): { courses: number; tasks: number; notices: number }
   clearAllData(): void
@@ -156,9 +161,8 @@ export function openDatabase(dbPath: string): AppDatabase {
 
 function migrate(db: AppDatabase): void {
   const version = db.pragma('user_version', { simple: true }) as number
-  if (version >= 1) return
-
-  const apply = db.transaction(() => {
+  if (version < 1) {
+    const apply = db.transaction(() => {
     db.exec(`
       CREATE TABLE courses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -212,7 +216,28 @@ function migrate(db: AppDatabase): void {
         value TEXT
       );
     `)
-    db.pragma('user_version = 1')
+      db.pragma('user_version = 1')
+    })
+    apply()
+  }
+
+  ensureReminderLogTable(db)
+}
+
+function ensureReminderLogTable(db: AppDatabase): void {
+  const version = db.pragma('user_version', { simple: true }) as number
+  if (version >= 2) return
+  const apply = db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS reminder_log (
+        reminder_key TEXT PRIMARY KEY,
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        fired_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_reminder_log_task ON reminder_log(task_id);
+    `)
+    db.pragma('user_version = 2')
   })
   apply()
 }
@@ -388,6 +413,13 @@ export function createDbService(db: AppDatabase): DbService {
   const deleteCoursesStmt = db.prepare(`DELETE FROM courses`)
   const deleteSettingsStmt = db.prepare(`DELETE FROM settings`)
 
+  const hasReminderFiredStmt = db.prepare(`SELECT 1 FROM reminder_log WHERE reminder_key = ?`)
+  const logReminderStmt = db.prepare(
+    `INSERT OR REPLACE INTO reminder_log (reminder_key, task_id, fired_at) VALUES (?, ?, ?)`
+  )
+  const deleteReminderLogStmt = db.prepare(`DELETE FROM reminder_log`)
+  const deleteRemindersByTaskStmt = db.prepare(`DELETE FROM reminder_log WHERE task_id = ?`)
+
   function listCourses(): Course[] {
     return listCoursesStmt.all() as Course[]
   }
@@ -539,6 +571,7 @@ export function createDbService(db: AppDatabase): DbService {
     )
     deleteSubtasksByTaskStmt.run(id)
     insertSubtasks(id, normalized.subtasks)
+    if (normalizeStatus(input.status) === 'done') deleteRemindersByTaskStmt.run(id)
   })
 
   function updateTask(id: number, input: TaskInput): TaskWithSubtasks {
@@ -557,6 +590,7 @@ export function createDbService(db: AppDatabase): DbService {
     const normalized = normalizeStatus(status)
     const result = setTaskStatusStmt.run(normalized, nowText(), id)
     if (result.changes === 0) throw new Error('任务不存在')
+    if (normalized === 'done') deleteRemindersByTaskStmt.run(id)
   }
 
   function setSubtaskDone(id: number, done: boolean): void {
@@ -614,6 +648,9 @@ export function createDbService(db: AppDatabase): DbService {
   function getSettingsView(): SettingsView {
     const config = getModelConfig()
     const daily = Math.round(Number(getSetting('dailyMinutes', String(DEFAULT_DAILY_MINUTES))))
+    const lead = Math.round(
+      Number(getSetting('reminderLeadMinutes', String(DEFAULT_REMINDER_LEAD_MINUTES)))
+    )
     const key = config.apiKey
     return {
       apiBase: config.apiBase,
@@ -621,7 +658,14 @@ export function createDbService(db: AppDatabase): DbService {
       apiKeySet: Boolean(key),
       apiKeyLast4: key ? key.slice(-4) : null,
       dailyMinutes:
-        Number.isFinite(daily) && daily >= 30 && daily <= 720 ? daily : DEFAULT_DAILY_MINUTES
+        Number.isFinite(daily) && daily >= 30 && daily <= 720 ? daily : DEFAULT_DAILY_MINUTES,
+      remindersEnabled: getSetting('remindersEnabled', '1') !== '0',
+      reminderLeadMinutes:
+        Number.isFinite(lead) && lead >= MIN_REMINDER_LEAD_MINUTES && lead <= MAX_REMINDER_LEAD_MINUTES
+          ? lead
+          : DEFAULT_REMINDER_LEAD_MINUTES,
+      // autoStart 由主进程结合系统登录项状态覆盖
+      autoStart: false
     }
   }
 
@@ -650,7 +694,27 @@ export function createDbService(db: AppDatabase): DbService {
       // 留空表示不修改已保存的 Key
       if (key) setSetting('apiKey', key)
     }
+    if (input.remindersEnabled !== undefined) {
+      setSetting('remindersEnabled', input.remindersEnabled ? '1' : '0')
+    }
+    if (input.reminderLeadMinutes !== undefined) {
+      const lead = Math.round(Number(input.reminderLeadMinutes))
+      if (!Number.isFinite(lead) || lead < MIN_REMINDER_LEAD_MINUTES || lead > MAX_REMINDER_LEAD_MINUTES) {
+        throw new Error(
+          `提前提醒时间需要在 ${MIN_REMINDER_LEAD_MINUTES}~${MAX_REMINDER_LEAD_MINUTES} 分钟之间`
+        )
+      }
+      setSetting('reminderLeadMinutes', String(lead))
+    }
     return getSettingsView()
+  }
+
+  function hasReminderFired(key: string): boolean {
+    return Boolean(hasReminderFiredStmt.get(key))
+  }
+
+  function logReminder(key: string, taskId: number): void {
+    logReminderStmt.run(key, taskId, nowText())
   }
 
   function exportBackup(): BackupData {
@@ -716,15 +780,23 @@ export function createDbService(db: AppDatabase): DbService {
 
   function importBackup(data: BackupData): { courses: number; tasks: number; notices: number } {
     const run = db.transaction(() => {
-      // 保留本机 API Key；备份文件不包含它
+      // 保留本机 API Key 与提醒设置；备份文件不包含它们
       const existingApiKey = getSetting('apiKey', '')
+      const existingRemindersEnabled = getSetting('remindersEnabled', '1')
+      const existingReminderLead = getSetting(
+        'reminderLeadMinutes',
+        String(DEFAULT_REMINDER_LEAD_MINUTES)
+      )
 
+      deleteReminderLogStmt.run()
       deleteSubtasksStmt.run()
       deleteTasksStmt.run()
       deleteNoticesStmt.run()
       deleteCoursesStmt.run()
       deleteSettingsStmt.run()
       if (existingApiKey) setSettingStmt.run('apiKey', existingApiKey)
+      setSettingStmt.run('remindersEnabled', existingRemindersEnabled)
+      setSettingStmt.run('reminderLeadMinutes', existingReminderLead)
 
       const courseIdByName = new Map<string, number>()
       let courseCount = 0
@@ -817,6 +889,7 @@ export function createDbService(db: AppDatabase): DbService {
 
   function clearAllData(): void {
     const clear = db.transaction(() => {
+      deleteReminderLogStmt.run()
       deleteSubtasksStmt.run()
       deleteTasksStmt.run()
       deleteNoticesStmt.run()
@@ -843,6 +916,8 @@ export function createDbService(db: AppDatabase): DbService {
     getModelConfig,
     getSettingsView,
     saveSettings,
+    hasReminderFired,
+    logReminder,
     exportBackup,
     importBackup,
     clearAllData

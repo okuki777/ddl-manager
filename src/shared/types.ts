@@ -104,6 +104,9 @@ export interface SettingsView {
   apiKeySet: boolean
   apiKeyLast4: string | null
   dailyMinutes: number
+  remindersEnabled: boolean
+  reminderLeadMinutes: number
+  autoStart: boolean
 }
 
 export interface SettingsInput {
@@ -111,6 +114,24 @@ export interface SettingsInput {
   model?: string
   apiKey?: string
   dailyMinutes?: number
+  remindersEnabled?: boolean
+  reminderLeadMinutes?: number
+  autoStart?: boolean
+}
+
+export interface DeadlineReminder {
+  key: string
+  taskId: number
+  title: string
+  courseName: string | null
+  dueAt: string
+  minutesLeft: number
+  overdue: boolean
+}
+
+export interface ReminderTestResult {
+  ok: boolean
+  supported: boolean
 }
 
 export interface BackupCourse {

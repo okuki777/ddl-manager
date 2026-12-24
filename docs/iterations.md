@@ -8,6 +8,7 @@
 | 第 2 轮 | v0.2.0 | `v0.2.0` | 2026-12-20 |
 | 第 3 轮 | v0.3.0 | `v0.3.0` | 2026-12-20 |
 | 第 4 轮（后续修复） | v0.3.1 | `v0.3.1` | 2026-12-23 |
+| 第 5 轮 | v0.4.0 | `v0.4.0` | 2026-12-24 |
 
 ---
 
@@ -279,4 +280,93 @@ v0.3.0 交付后，双击 `release/win-unpacked/DDL 管家.exe` 没有出现窗�
   - 新安装器生成的桌面/开始菜单快捷方式是否带参数，需要在真正安装一次后确认（本轮没有在你的机器上实际执行安装，避免改动系统）。
   - 直接双击 `DDL 管家.exe`（不带快捷方式）在这台机器上仍可能启动失败。
   - 没有在第二台电脑上测试默认 `%APPDATA%` 可写时的行为和安装过程；这部分保持原设计。
+
+---
+
+## 第 5 轮 · v0.4.0 —— 开机自启动、截止提醒与托盘常驻
+
+**日期**：2026-12-24
+
+### 背景
+
+在 v0.3.1 解决启动问题之后，用户提出了新的需求：**“添加自启动功能 和截止提醒 用弹窗提醒 通知栏滑出提醒 但不要去占用桌面进程。”** 同时用户反馈：双击安装包时出现 `NSIS Error: Error writing temporary file. Make sure your temp folder is valid.`（启动校验时也再次复现了这类临时目录问题）。
+
+这一轮按真实日期完成新的功能迭代，并补充打包/安装引导。
+
+### 改了什么
+
+- **数据层（`src/main/db.ts`）**：
+  - `PRAGMA user_version` 升到 2；迁移函数在打开 v1 数据库时自动创建 `reminder_log` 表，不重建已有表，保留课程、任务、通知和设置。
+  - `reminder_log`：`reminder_key`（`任务id:截止时间`）主键、`task_id`、`fired_at`，用于截止提醒去重；任务删除时级联删除；任务标记完成、清空数据时清除该任务的提醒记录；导入备份时清空提醒记录并保留本机提醒开关/提前时间。
+  - `settings` 新增 `remindersEnabled`（默认 `1`）和 `reminderLeadMinutes`（默认 60，范围 5~4320 分钟）；`SettingsView` 增加 `remindersEnabled`、`reminderLeadMinutes`、`autoStart`（由主进程结合系统登录项状态覆盖）。
+  - 数据库服务新增 `hasReminderFired(key)` 与 `logReminder(key, taskId)`。
+- **共享提醒规则（`src/shared/reminders.ts`）**：
+  - 纯函数 `getReminderCandidates(tasks, now, leadMinutes)`：只看未完成、有截止时间的任务；提醒时刻 = 截止时间 − 提前分钟数；只补发截止后 24 小时以内的逾期任务，避免开启功能时被很久以前的任务刷屏；返回稳定的 `reminder_key`。
+  - `formatMinutesLeft` / `reminderRemainingText` 统一中文剩余/逾期文案。
+- **主进程提醒调度（`src/main/reminders.ts`）**：
+  - `ReminderManager` 在窗口加载完成后延迟 1.5 秒开始检查，之后每 30 秒检查一次；每批提醒先写 `reminder_log` 去重，再通过 IPC 推给渲染进程并显示系统通知。
+  - 系统通知优先用 Electron `Notification`；如果 `Notification.isSupported()` 为 false（本机开发构建实测如此）或显示失败，**自动退回系统通知区域的 Tray 气泡**（`tray.displayBalloon`），保证「通知栏滑出提醒」这条路径可用。
+  - 设置页「发送测试提醒」（`reminders:test` IPC）复用同一套 IPC + 通知逻辑，但不写任务或提醒记录。
+- **启动、托盘与单实例（`src/main/index.ts`、`src/main/autoStart.ts`）**：
+  - 新增 Tray 图标与右键菜单：打开 DDL 管家、退出；应用启动后常驻通知区域；图标随包放在 `resources/icon.ico`（electron-builder `extraResources`）。
+  - 支持 `--hidden` 启动（开机自启动时使用）：创建窗口但隐藏，不占用桌面窗口；再次手动启动通过 `second-instance` 唤起已有窗口；`app.requestSingleInstanceLock()` 保证单实例。
+  - 开启截止提醒时，点击主窗口关闭按钮（X）会 `hide()` 到通知区域，应用继续后台运行；第一次隐藏时通过系统通知/托盘气泡提示；右键托盘「退出」才真正退出。关闭提醒后再关闭窗口直接退出。
+  - 开机自启动使用 `app.setLoginItemSettings`：打包版参数为 `--no-sandbox --hidden`；开发版参数为 `--no-sandbox <项目路径> --hidden`；设置页保存时通过 IPC 写入，界面据系统登录项状态回显。
+  - 设置项 `autoStart` 不写数据库，读取时由主进程合并系统实际登录项状态。
+- **渲染进程**：
+  - 设置页新增「启动与截止提醒」区块：开启截止提醒、随 Windows 登录自动启动两个开关、提前多久提醒下拉框（15 分钟、30 分钟、1 小时、2 小时、3 小时、12 小时、1 天、2 天）、发送测试提醒按钮和状态提示。
+  - 新增 `ReminderPopup` 应用内弹窗：显示任务标题、课程、截止时间、剩余/逾期时间；支持「查看任务」和「知道了」；主进程到点推送，弹窗按 key 合并去重。
+  - 类型、preload 白名单 API 与 CSS 同步扩展。
+- **安装引导（针对用户的 NSIS 报错）**：
+  - 新增 `build/安装 DDL 管家.cmd`：先把 `TEMP`/`TMP` 指向同目录的 `install-temp`，再启动同目录中按修改时间最新的 `DDL-Manager-Setup-*.exe`。
+  - 新增 `scripts/copy-installer-launcher.mjs`；`npm run dist:win` 在打包后把脚本复制到 `release/安装 DDL 管家.cmd`。
+  - 没有更改 v0.3.1 安装包的快捷方式逻辑；本轮重新生成了 v0.4.0 安装包。
+- **测试与文档**：
+  - 新增 `tests/reminders.test.ts`（4 个用例）、`tests/autoStart.test.ts`（4 个用例，mock Electron 验证启动参数）；`tests/db.test.ts` 新增提醒记录去重/清理/导入保留设置/从 v1 迁移到 v2 的用例。
+  - 新增 `scripts/verify-reminders.mjs`，并更新 README、设计说明、试用清单、AI 使用说明与截图。
+  - 未改动任何历史提交或标签日期。
+
+### 为什么这样改
+
+- 要做截止提醒，应用必须在后台存活；否则用户一关窗口提醒就失效。因此本方案用**系统通知区域托盘**承担后台入口，关闭主窗口只隐藏、不退出；自启动也以 `--hidden` 静默进入通知区域，避免开机时在桌面弹窗口——这就是“用通知栏/托盘而不是占用桌面”的实现方式。应用进程本身仍需驻留（这是本机提醒的必要条件），但不再占用主窗口或任务栏按钮。
+- 用主进程调度而不是渲染进程 `setInterval`：窗口隐藏或页面切换时提醒都持续；同时可以用单实例锁避免多个实例重复提醒。
+- 用数据库记录 `任务id:截止时间` 做去重，而不是只在内存标记：应用重启后仍不会重复；修改截止时间会生成新的 key，因此改期后会重新提醒；完成任务会清除记录。
+- 先用 Electron `Notification` 是为了在安装环境下使用原生 Windows 通知中心和快捷方式的 AppUserModelId；本机开发构建的 `Notification.isSupported()` 为 false，所以加了 Tray 气泡兜底，保证用户仍能看到“通知栏滑出提醒”。应用内弹窗则保证用户打开主窗口时能看到更完整的任务信息和「查看任务」入口。
+- 自启动必须带 `--no-sandbox`：这是 v0.3.1 发现的、本机 Electron 启动所必需的条件；如果登录项只传 `--hidden`，自动启动仍会在本机闪退。开发版还需要把项目路径传给 electron 可执行文件。
+- NSIS 安装包报临时目录错误时，用户的系统临时目录或启动入口可能不可写；安装引导脚本不修改系统环境变量，只为本进程设置一个同目录的可写临时目录再启动安装器，尽量降低对机器的改动。
+
+### 遇到的问题与调整
+
+- **开发构建 `Notification.isSupported()` 为 false**：即使调用了 `app.setAppUserModelId('com.okuki.ddlmanager')`，开发版仍返回 false，测试提醒会提示“当前系统不支持桌面通知”。因此保留系统通知优先，同时实现托盘气泡兜底；测试提醒现在根据是否启用了任一系统级提醒路径返回 supported。托盘气泡的实际效果还需你在桌面确认。
+- **自启动参数顺序**：打包版 `electron.exe` 可直接接收 `--no-sandbox --hidden`；开发版 `process.execPath` 是 electron，需要把项目路径作为 electron 的应用入口参数一起写入登录项（`--no-sandbox <appPath> --hidden`）。自启动逻辑已用单元测试锁定参数，并单独添加了 `autoStart.ts`，避免把进程/路径判断混进 IPC。
+- **关闭窗口行为**：最初计划让关闭窗口一律隐藏，但如果不开启提醒仍常驻托盘，会让“不占用桌面”变成“悄悄留后台”。最终改为只在提醒开启时隐藏；设置页和第一次隐藏提示都说明这一点。
+- **截图自动化**：CDP `Page.captureScreenshot` 在 Windows 窗口不在前台时会等待合成帧，脚本已加超时跳过并先调用 `Page.bringToFront`；需要截图时通过第二次启动（`second-instance`）把已有窗口聚焦后完成。
+- **打包时文件占用**：上次测试留下的 `release/win-unpacked` 中的 v0.3.1 进程还在运行，electron-builder 无法删除 `win-unpacked`（EBUSY）。先备份了旧版数据目录（`.dev-data/win-unpacked-v031-data-20261224`），再关闭旧进程重新打包；旧数据已恢复到新包 `release/win-unpacked/data`，v1 数据库会在首次启动时迁移到 v2。
+- **自动化验证中窗口被隐藏**：测试脚本的 `saveSettings` 绕过了 App 的内存状态，导致设置页复选框一度显示旧值；在验证脚本中增加一次页面刷新后恢复正常（不是应用 bug）。测试脚本本身也明确了截图依赖前台窗口的限制。
+
+### 验证结果
+
+- `npm run typecheck`：通过。
+- `npm test`：7 个测试文件、62 个用例全部通过。新增：
+  - `tests/reminders.test.ts` 4 个（候选时间窗口、过期宽限、key 随截止时间变化、中文文案）；
+  - `tests/db.test.ts` 3 个提醒相关（提醒记录去重与任务完成清理、清空数据清理、v1 → v2 迁移保留数据）；
+  - `tests/autoStart.test.ts` 4 个（打包/开发参数、开关、失败返回 false）。
+- `npm run build`：通过。
+- **开发构建端到端**（`scripts/verify-reminders.mjs`，全新数据库）：
+  - 创建一条 30 分钟后截止的任务 → 保存提醒设置后触发检查 → 应用内弹窗出现，显示任务标题、课程、截止时间、剩余 30 分钟；
+  - 点「查看任务」进入任务详情；再次保存设置不重复弹窗（去重生效）；
+  - 设置页存在两个开关，截止提醒默认开启、提前 60 分钟；点击「发送测试提醒」出现测试弹窗，页面提示“测试提醒已发送”；
+  - 测试提醒路径：本机 `Notification.isSupported()` 为 false，实际走托盘气泡兜底，`Tray.displayBalloon` 返回成功。
+- **打包构建端到端**：`release/win-unpacked/DDL 管家.exe` 使用全新数据库启动后，同一 `verify-reminders` 脚本全部断言通过（截图因窗口未在前台而跳过，DOM 断言通过）。
+- **打包启动与后台行为**：
+  - 直接以 `--no-sandbox --hidden` 启动打包版：主窗口不可见（`MainWindowHandle=0`），但渲染页面存在；再次启动同一实例（不带 `--hidden`）后主窗口出现（单实例唤起）。
+  - 开发构建中通过 `WM_CLOSE` 模拟点击 X：提醒开启时窗口隐藏、进程保留；再次启动唤回窗口。
+  - `release/DDL-Manager-Setup-0.4.0.exe`、`release/win-unpacked/`、`release/win-unpacked/resources/icon.ico`、`release/win-unpacked/启动 DDL 管家.cmd`、`release/安装 DDL 管家.cmd` 均已生成。
+- 截图：`docs/screenshots/v0.4-01-reminder-popup.png`、`v0.4-02-reminder-task.png`、`v0.4-03-settings-reminders.png`。
+- **未验证 / 待确认**：
+  - 自启动只验证了 UI 保存路径和参数单元测试，**没有在本机实际开启 Windows 登录项并重新登录**；需要你在设置里打开开关后确认一次（并可在测试后关闭）。
+  - 原生 Windows 通知在安装后的快捷方式环境是否出现尚未确认；目前开发构建使用托盘气泡兜底，设置页会如实显示发送状态。
+  - 安装引导脚本能否解决你机器上的 NSIS 临时目录报错，需要你用 `release/安装 DDL 管家.cmd` 实际运行一次确认；本轮没有在本机执行完整安装。
+  - 真实 API Key 联调、真实用户反馈和演示视频仍未完成（与上一轮相同）。
+  - 关闭提醒后关闭窗口是否直接退出、托盘菜单「退出」是否干净结束进程，代码已实现但未在当前环境逐项手动点击验证。
 

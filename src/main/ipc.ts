@@ -12,18 +12,31 @@ import dayjs from 'dayjs'
 import { parseBackupJson } from '../shared/backup'
 import type {
   ParseNoticeResult,
+  ReminderTestResult,
   SettingsInput,
+  SettingsView,
   TaskInput,
   TaskStatus
 } from '../shared/types'
+import { isAutoStartEnabled, setAutoStart } from './autoStart'
 import { parseNoticeText, type ParseContext } from './ai'
 import type { DbService } from './db'
 
 const MAX_NOTICE_LENGTH = 8000
 
+export interface IpcHooks {
+  testReminder?: () => ReminderTestResult
+  onSettingsChanged?: () => void
+}
+
+function withAutoStart(view: SettingsView): SettingsView {
+  return { ...view, autoStart: isAutoStartEnabled() }
+}
+
 export function registerIpc(
   service: DbService,
-  info: { version: string; dbPath: string }
+  info: { version: string; dbPath: string },
+  hooks: IpcHooks = {}
 ): void {
   ipcMain.handle('app:info', () => info)
 
@@ -97,9 +110,29 @@ export function registerIpc(
   })
 
   // v0.2：设置与 AI 解析
-  ipcMain.handle('settings:get', () => service.getSettingsView())
-  ipcMain.handle('settings:save', (_event, input: SettingsInput) =>
-    service.saveSettings(input ?? {})
+  ipcMain.handle('settings:get', () => withAutoStart(service.getSettingsView()))
+  ipcMain.handle('settings:save', (_event, input: SettingsInput) => {
+    const payload = input ?? {}
+    const saved = service.saveSettings(payload)
+
+    if (payload.autoStart !== undefined) {
+      const desired = Boolean(payload.autoStart)
+      const actual = setAutoStart(desired)
+      if (actual !== desired) {
+        throw new Error('无法更新开机自启动设置，请检查系统权限或安全软件。')
+      }
+    }
+
+    if (payload.remindersEnabled !== undefined || payload.reminderLeadMinutes !== undefined) {
+      hooks.onSettingsChanged?.()
+    }
+
+    return withAutoStart(saved)
+  })
+
+  ipcMain.handle(
+    'reminders:test',
+    (): ReminderTestResult => hooks.testReminder?.() ?? { ok: false, supported: false }
   )
 
   ipcMain.handle('notices:get', (_event, id: number) => service.getNotice(id))

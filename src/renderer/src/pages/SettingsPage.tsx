@@ -1,7 +1,28 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Clock, Download, KeyRound, Save, Server, Sparkles, Trash2, Upload } from 'lucide-react'
+import {
+  BellRing,
+  Clock,
+  Download,
+  KeyRound,
+  Save,
+  Server,
+  Sparkles,
+  Trash2,
+  Upload
+} from 'lucide-react'
 import type { SettingsInput, SettingsView } from '@shared/types'
 import { ConfirmDialog } from '../components/ConfirmDialog'
+
+const REMINDER_LEAD_OPTIONS = [
+  { value: 15, label: '提前 15 分钟' },
+  { value: 30, label: '提前 30 分钟' },
+  { value: 60, label: '提前 1 小时' },
+  { value: 120, label: '提前 2 小时' },
+  { value: 180, label: '提前 3 小时' },
+  { value: 720, label: '提前 12 小时' },
+  { value: 1440, label: '提前 1 天' },
+  { value: 2880, label: '提前 2 天' }
+]
 
 interface SettingsPageProps {
   settings: SettingsView | null
@@ -29,6 +50,12 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
   const [dailyMinutes, setDailyMinutes] = useState(
     settings ? String(settings.dailyMinutes) : '120'
   )
+  const [remindersEnabled, setRemindersEnabled] = useState(settings?.remindersEnabled ?? true)
+  const [reminderLeadMinutes, setReminderLeadMinutes] = useState(
+    settings?.reminderLeadMinutes ?? 60
+  )
+  const [autoStart, setAutoStart] = useState(settings?.autoStart ?? false)
+  const [reminderTestMessage, setReminderTestMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [dataMessage, setDataMessage] = useState<DataMessage | null>(null)
@@ -40,6 +67,9 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
     setApiBase(settings.apiBase)
     setModel(settings.model)
     setDailyMinutes(String(settings.dailyMinutes))
+    setRemindersEnabled(settings.remindersEnabled)
+    setReminderLeadMinutes(settings.reminderLeadMinutes)
+    setAutoStart(settings.autoStart)
   }, [settings])
 
   if (!settings) {
@@ -71,11 +101,19 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
       setError('每天可投入时间需要是 30~720 之间的整数分钟。')
       return
     }
+    const lead = Number(reminderLeadMinutes)
+    if (!Number.isInteger(lead) || lead < 5 || lead > 4320) {
+      setError('提前提醒时间需要是 5~4320 之间的整数分钟。')
+      return
+    }
 
     const input: SettingsInput = {
       apiBase: base,
       model: model.trim(),
-      dailyMinutes: daily
+      dailyMinutes: daily,
+      remindersEnabled,
+      reminderLeadMinutes: lead,
+      autoStart
     }
     if (apiKey.trim()) input.apiKey = apiKey.trim()
 
@@ -86,6 +124,22 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
       setApiKey('')
     } else {
       setError('保存设置失败，请稍后重试。')
+    }
+  }
+
+  async function handleTestReminder(): Promise<void> {
+    setReminderTestMessage(null)
+    try {
+      const result = await window.api.sendTestReminder()
+      if (!result.ok) {
+        setReminderTestMessage('测试提醒发送失败，请稍后重试。')
+      } else if (result.supported) {
+        setReminderTestMessage('测试提醒已发送：请看应用内弹窗和系统通知。')
+      } else {
+        setReminderTestMessage('测试提醒已显示在应用内；当前系统不支持桌面通知。')
+      }
+    } catch (error) {
+      setReminderTestMessage(friendlyError(error, '发送测试提醒失败'))
     }
   }
 
@@ -147,7 +201,7 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
           <div className="eyebrow">设置</div>
           <h1 className="page-title">让 AI 读懂你的通知</h1>
           <p className="page-sub">
-            填写模型服务与每天可投入的时间。所有配置只保存在这台电脑上。
+            填写模型服务、每天可投入的时间、提醒与启动选项。所有配置只保存在这台电脑上。
           </p>
         </div>
       </header>
@@ -250,6 +304,89 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
               />
               <span className="hint">默认 120 分钟（2 小时），按天计算。</span>
             </label>
+          </div>
+        </section>
+
+        <section className="card card-pad form-card">
+          <div className="section-head">
+            <div>
+              <h2>
+                <BellRing size={16} className="heading-icon" />
+                启动与截止提醒
+              </h2>
+              <p className="section-sub">
+                自启动时只驻留系统通知区域，不弹出桌面窗口；到截止时间前用弹窗和系统通知提醒。
+              </p>
+            </div>
+          </div>
+
+          <div className="reminder-form">
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={remindersEnabled}
+                onChange={(event) => setRemindersEnabled(event.target.checked)}
+              />
+              <span>
+                <strong>开启截止提醒</strong>
+                <span className="hint">
+                  开启后，关闭主窗口会隐藏到系统通知区域继续运行（右键托盘图标可退出）；到点通过系统通知和应用内弹窗提醒。
+                </span>
+              </span>
+            </label>
+
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={autoStart}
+                onChange={(event) => setAutoStart(event.target.checked)}
+              />
+              <span>
+                <strong>随 Windows 登录自动启动</strong>
+                <span className="hint">
+                  登录后只在系统通知区域运行，不打开主窗口，也不在桌面保留窗口。
+                </span>
+              </span>
+            </label>
+
+            <div className="reminder-controls">
+              <label className="field reminder-lead-field">
+                <span className="label">提前多久提醒</span>
+                <select
+                  className="input select"
+                  value={String(reminderLeadMinutes)}
+                  onChange={(event) => setReminderLeadMinutes(Number(event.target.value))}
+                  disabled={!remindersEnabled}
+                >
+                  {REMINDER_LEAD_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="hint">
+                  同一任务的同一截止时间只提醒一次；修改截止时间或重新打开任务后会重新提醒。
+                </span>
+              </label>
+
+              <div className="reminder-test">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleTestReminder()}
+                >
+                  <BellRing size={15} />
+                  发送测试提醒
+                </button>
+                <span className="hint">同时测试应用内弹窗与系统通知，不会写入任务或提醒记录。</span>
+              </div>
+            </div>
+
+            {reminderTestMessage ? (
+              <p className="reminder-test-status" role="status">
+                {reminderTestMessage}
+              </p>
+            ) : null}
           </div>
         </section>
 

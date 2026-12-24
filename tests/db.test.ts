@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { createDbService, openDatabase, type AppDatabase, type DbService } from '../src/main/db'
 import type { TaskInput } from '@shared/types'
 
@@ -138,6 +141,34 @@ describe('数据库基础能力', () => {
   })
 })
 
+describe('数据库迁移', () => {
+  it('从 v1 数据库升级会创建提醒记录表，并保留原有任务', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ddl-manager-migrate-'))
+    const file = path.join(directory, 'app.db')
+    try {
+      const v1 = openDatabase(file)
+      const v1Service = createDbService(v1)
+      const task = v1Service.createTask(taskInput({ title: '升级前任务' }))
+      v1.exec('DROP TABLE reminder_log')
+      v1.pragma('user_version = 1')
+      v1.close()
+
+      const upgraded = openDatabase(file)
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(2)
+      const upgradedService = createDbService(upgraded)
+      expect(upgradedService.listTasks().map((item) => item.title)).toContain('升级前任务')
+
+      const key = `${task.id}:${task.due_at}`
+      expect(upgradedService.hasReminderFired(key)).toBe(false)
+      upgradedService.logReminder(key, task.id)
+      expect(upgradedService.hasReminderFired(key)).toBe(true)
+      upgraded.close()
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('通知与设置', () => {
   it('通知记录保存原文、解析结果与状态', () => {
     const { service } = setup()
@@ -166,21 +197,29 @@ describe('通知与设置', () => {
       model: 'deepseek-chat',
       apiKeySet: false,
       apiKeyLast4: null,
-      dailyMinutes: 120
+      dailyMinutes: 120,
+      remindersEnabled: true,
+      reminderLeadMinutes: 60,
+      autoStart: false
     })
 
     const saved = service.saveSettings({
       apiBase: 'http://127.0.0.1:18765/v1/',
       model: 'mock',
       apiKey: 'sk-test-123456',
-      dailyMinutes: 90
+      dailyMinutes: 90,
+      remindersEnabled: false,
+      reminderLeadMinutes: 30
     })
     expect(saved).toEqual({
       apiBase: 'http://127.0.0.1:18765/v1',
       model: 'mock',
       apiKeySet: true,
       apiKeyLast4: '3456',
-      dailyMinutes: 90
+      dailyMinutes: 90,
+      remindersEnabled: false,
+      reminderLeadMinutes: 30,
+      autoStart: false
     })
     expect('apiKey' in saved).toBe(false)
 
@@ -197,6 +236,32 @@ describe('通知与设置', () => {
     expect(() => service.saveSettings({ model: '   ' })).toThrow('模型名')
     expect(() => service.saveSettings({ dailyMinutes: 10 })).toThrow('每天可投入时间')
     expect(() => service.saveSettings({ dailyMinutes: 1000 })).toThrow('每天可投入时间')
+    expect(() => service.saveSettings({ reminderLeadMinutes: 1 })).toThrow('提前提醒时间')
+    expect(() => service.saveSettings({ reminderLeadMinutes: 99999 })).toThrow('提前提醒时间')
+  })
+})
+
+describe('截止提醒记录', () => {
+  it('同一任务同一截止时间只记录一次；完成任务后清除该任务的提醒记录', () => {
+    const { service } = setup()
+    const task = service.createTask(taskInput())
+    const key = `${task.id}:${task.due_at}`
+    expect(service.hasReminderFired(key)).toBe(false)
+
+    service.logReminder(key, task.id)
+    expect(service.hasReminderFired(key)).toBe(true)
+
+    service.setTaskStatus(task.id, 'done')
+    expect(service.hasReminderFired(key)).toBe(false)
+  })
+
+  it('清空数据会清除提醒记录', () => {
+    const { service } = setup()
+    const task = service.createTask(taskInput())
+    const key = `${task.id}:${task.due_at}`
+    service.logReminder(key, task.id)
+    service.clearAllData()
+    expect(service.hasReminderFired(key)).toBe(false)
   })
 })
 
@@ -238,7 +303,12 @@ describe('备份与恢复', () => {
     service.clearAllData()
     expect(service.listTasks()).toHaveLength(0)
     expect(service.listCourses()).toHaveLength(0)
-    service.saveSettings({ apiBase: 'https://changed.example', model: 'changed-model' })
+    service.saveSettings({
+      apiBase: 'https://changed.example',
+      model: 'changed-model',
+      remindersEnabled: false,
+      reminderLeadMinutes: 30
+    })
 
     const imported = service.importBackup(backup)
     expect(imported).toEqual({ courses: 4, tasks: 7, notices: 1 })
@@ -251,7 +321,9 @@ describe('备份与恢复', () => {
       model: 'mock-model',
       dailyMinutes: 90,
       apiKeySet: true,
-      apiKeyLast4: 'leak'
+      apiKeyLast4: 'leak',
+      remindersEnabled: false,
+      reminderLeadMinutes: 30
     })
 
     const restored = service.listTasks().find((task) => task.title === '导入测试任务')

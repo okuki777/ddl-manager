@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type {
   AppInfo,
   Course,
+  DeadlineReminder,
   SettingsInput,
   SettingsView,
   TaskInput,
   TaskWithSubtasks
 } from '@shared/types'
+import { ReminderPopup } from './components/ReminderPopup'
 import { Sidebar } from './components/Sidebar'
 import { Toast, type ToastMessage } from './components/Toast'
 import { Dashboard } from './pages/Dashboard'
@@ -39,12 +41,26 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [view, setView] = useState<View>({ name: 'dashboard' })
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  const [reminders, setReminders] = useState<DeadlineReminder[]>([])
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
     setToast({ id: Date.now(), text, tone })
   }, [])
 
   const closeToast = useCallback(() => setToast(null), [])
+
+  // 主进程到点后通过 IPC 推送提醒；合并同一批里重复的提醒。
+  useEffect(() => {
+    window.api.onDeadlineReminders((incoming) => {
+      setReminders((current) => {
+        const merged = new Map(current.map((reminder) => [reminder.key, reminder]))
+        for (const reminder of incoming) merged.set(reminder.key, reminder)
+        return [...merged.values()].sort(
+          (a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime()
+        )
+      })
+    })
+  }, [])
 
   const reload = useCallback(async () => {
     const [taskList, courseList] = await Promise.all([
@@ -380,6 +396,16 @@ export default function App() {
         ) : null}
         {page}
       </main>
+      {reminders.length > 0 ? (
+        <ReminderPopup
+          reminders={reminders}
+          onDismiss={() => setReminders([])}
+          onOpenTask={(taskId) => {
+            setReminders([])
+            setView({ name: 'task', id: taskId })
+          }}
+        />
+      ) : null}
       {toast ? <Toast toast={toast} onClose={closeToast} /> : null}
     </div>
   )

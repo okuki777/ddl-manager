@@ -9,6 +9,9 @@ files:
 extraFiles:
   - from: build/启动 DDL 管家.cmd
     to: "启动 DDL 管家.cmd"
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
 asarUnpack:
   - "**/node_modules/better-sqlite3/**"
 npmRebuild: false

@@ -19,7 +19,12 @@ const api: DdlApi = {
 
   exportData: () => ipcRenderer.invoke('data:export'),
   importData: () => ipcRenderer.invoke('data:import'),
-  clearAllData: () => ipcRenderer.invoke('data:clearAll')
+  clearAllData: () => ipcRenderer.invoke('data:clearAll'),
+
+  onDeadlineReminders: (callback) => {
+    ipcRenderer.on('reminders:due', (_event, reminders) => callback(reminders))
+  },
+  sendTestReminder: () => ipcRenderer.invoke('reminders:test')
 }
 
 contextBridge.exposeInMainWorld('api', api)
