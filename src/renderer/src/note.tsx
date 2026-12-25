@@ -92,6 +92,13 @@ function NoteApp() {
     void load()
   }, [load])
 
+  useEffect(() => {
+    const off = window.api.onCloudEvent((event) => {
+      if (event.dataChanged) void load()
+    })
+    return off
+  }, [load])
+
   const completeTask = async (id: number): Promise<void> => {
     if (completingId !== null) return
     setCompletingId(id)

@@ -8,6 +8,8 @@ dist/
 Thumbs.db
 .env
 .env.*
+!cloud/.env.example
+cloud/data/
 *.db
 *.db-shm
 *.db-wal

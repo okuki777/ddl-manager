@@ -39,3 +39,14 @@ export function setAutoStart(enabled: boolean): boolean {
     return false
   }
 }
+
+/**
+ * 保存开机自启动设置并在失败时抛出统一的用户提示。
+ * 注意 setAutoStart() 返回的是“设置结果是否与期望一致”，不是系统当前状态；
+ * 开启和关闭都应直接按这个成功标记判断，不能把返回值当成 openAtLogin 再和 enabled 比较。
+ */
+export function updateAutoStart(enabled: boolean): void {
+  if (!setAutoStart(enabled)) {
+    throw new Error('无法更新开机自启动设置，请检查系统权限或安全软件。')
+  }
+}

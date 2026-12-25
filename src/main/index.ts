@@ -8,6 +8,7 @@ import {
   Tray
 } from 'electron'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createDbService, openDatabase } from './db'
 import type { DbService } from './db'
@@ -15,6 +16,8 @@ import { registerIpc } from './ipc'
 import { ReminderManager } from './reminders'
 import { ToastManager } from './toastManager'
 import { NoteManager } from './noteManager'
+import { CloudSyncManager } from './cloudSync'
+import { registerCloudIpc } from './cloudIpc'
 
 const APP_USER_MODEL_ID = 'com.okuki.ddlmanager'
 const startHidden = process.argv.includes('--hidden')
@@ -75,6 +78,7 @@ let service: DbService | null = null
 let reminderManager: ReminderManager | null = null
 let toastManager: ToastManager | null = null
 let noteManager: NoteManager | null = null
+let cloudManager: CloudSyncManager | null = null
 let isQuitting = false
 
 function showMainWindow(): void {
@@ -219,6 +223,20 @@ if (!gotSingleInstanceLock) {
       const manager = new ReminderManager(dbService, (reminders) => toasts.enqueue(reminders))
       reminderManager = manager
 
+      const cloud = new CloudSyncManager({
+        configPath: path.join(app.getPath('userData'), 'cloud-sync.json'),
+        store: dbService,
+        deviceName: os.hostname(),
+        platform: process.platform,
+        onEvent: (event) => {
+          for (const window of BrowserWindow.getAllWindows()) {
+            if (!window.isDestroyed()) window.webContents.send('cloud:event', event)
+          }
+        }
+      })
+      cloudManager = cloud
+      registerCloudIpc(cloud)
+
       registerIpc(dbService, { version: app.getVersion(), dbPath }, {
         testReminder: () => manager.test(),
         onSettingsChanged: () => {
@@ -228,6 +246,7 @@ if (!gotSingleInstanceLock) {
 
       createTray()
       const window = createWindow(!startHidden)
+      cloud.startAutoSync()
       window.webContents.once('did-finish-load', () => {
         manager.start()
       })
@@ -251,6 +270,7 @@ app.on('before-quit', () => {
   reminderManager?.stop()
   toastManager?.dispose()
   noteManager?.dispose()
+  cloudManager?.dispose()
 })
 
 app.on('window-all-closed', () => {

@@ -18,7 +18,7 @@ import type {
   TaskInput,
   TaskStatus
 } from '../shared/types'
-import { isAutoStartEnabled, setAutoStart } from './autoStart'
+import { isAutoStartEnabled, updateAutoStart } from './autoStart'
 import { parseNoticeText, type ParseContext } from './ai'
 import type { DbService } from './db'
 
@@ -116,11 +116,7 @@ export function registerIpc(
     const saved = service.saveSettings(payload)
 
     if (payload.autoStart !== undefined) {
-      const desired = Boolean(payload.autoStart)
-      const actual = setAutoStart(desired)
-      if (actual !== desired) {
-        throw new Error('无法更新开机自启动设置，请检查系统权限或安全软件。')
-      }
+      updateAutoStart(Boolean(payload.autoStart))
     }
 
     if (payload.remindersEnabled !== undefined || payload.reminderLeadMinutes !== undefined) {

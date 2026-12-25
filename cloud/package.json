@@ -1,0 +1,14 @@
+{
+  "name": "ddl-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DDL 管家同步与后台管理服务（零第三方依赖，Node 24 内置 SQLite）",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.mjs",
+    "test": "node --test test/cloud.test.mjs"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

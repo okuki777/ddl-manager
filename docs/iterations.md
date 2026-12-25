@@ -18,6 +18,7 @@
 | 第 12 轮（按用户反馈新增） | v0.5.5 | `v0.5.5` | 2026-12-25 |
 | 第 13 轮（按用户反馈修正） | v0.5.6 | `v0.5.6` | 2026-12-25 |
 | 第 14 轮（按用户反馈修正） | v0.5.7 | `v0.5.7` | 2026-12-25 |
+| 第 15 轮（新增后台管理） | v0.6.0 | `v0.6.0` | 2026-12-25 |
 
 ---
 
@@ -929,3 +930,101 @@ v0.5.2 加入的 `NoteHintManager` 每次便签成功放到桌面层后，都会
 - 用户确认：最小化多次都不再出现右下角提示；便签仍正常出现、可拖动、可还原/收起。
 - 如果用户希望“只提示一次”或“可在设置中开关”，可再基于用户明确的频率要求增加设置；当前按反馈是完全移除。
 - 继续之前的待验收项：拖动尺寸稳定与位置记忆、Win+D 下便签保留、安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。
+
+---
+
+## 第 15 轮 · v0.6.0 —— 后台管理系统与多电脑云同步
+
+**日期**：2026-12-25
+
+### 背景
+
+v0.5.7 交付后，用户提出：“现在帮我做后台管理系统 去支持手机端电脑端数据互通 支持qq wx登录”。
+
+助手先确认了范围与凭证：用户表示**“不做手机端了”**、**没有 QQ/微信登录凭证**，并确认**“保证可以让他们数据互通就行”**；最后要求**“不做手机端了 只要后台管理就行 你看着办 别问为意见”**。因此本轮不实现手机端，也不接入 QQ/微信登录，而是由助手决定采用**用户名 + 密码登录自建后台**的方式，完成“后台管理 + 多台电脑的数据互通”。
+
+### 优先修复：保存设置时误报“无法更新开机自启动设置”
+
+在 v0.6.0 的云端功能已实现、准备打包时，用户反馈：“先解决无法更新开机自启动设置，请检查系统权限或安全软件。这个问题”，于是暂停打包，优先定位这个从 v0.4.0 遗留下来的缺陷。
+
+- **复现**：用打包版 v0.5.7 以 `--no-sandbox --hidden`、临时数据目录和远程调试端口启动，通过 `window.api.saveSettings({ autoStart: false })` 复现：**只要保存设置时「随 Windows 登录自动启动」未勾选，就会报“无法更新开机自启动设置，请检查系统权限或安全软件”**。此时系统 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 里其实没有登录项，且 `setAutoStart(false)` 调用成功、移除成功。
+- **根因**：不是系统权限或安全软件。`setAutoStart(enabled)` 返回的是布尔值“**设置结果是否与期望一致**”：开启成功返回 `true`，关闭成功也返回 `true`。`ipc.ts` 却把它当成“系统当前状态”：`const actual = setAutoStart(desired); if (actual !== desired) throw ...`。因此 `desired = false`、关闭成功返回 `true` 时，`true !== false` 成立，必然误报；用户每保存一次设置（默认未勾选）。
+- **修复**：
+  - `autoStart.ts` 新增 `updateAutoStart(enabled)`，内部仅在 `setAutoStart(enabled)` 失败（返回 `false`，即系统设置抛异常或回读状态不符）时抛统一提示；明确注释 `setAutoStart()` 的返回值不是系统状态；
+  - `ipc.ts` 的 `settings:save` 改为直接调用 `updateAutoStart(Boolean(payload.autoStart))`，不再做错误的二次比较；
+  - 新增 3 个回归测试：关闭自启动不误报、开启自启动成功与失败抛错、通过 IPC handler 保存 `autoStart=false`/`true`/`false` 不再误报（`tests/autoStart.test.ts` 从 4 个用例增至 7 个）。
+- **验证**：
+  - `npm run typecheck`、`npm test -- --run tests/autoStart.test.ts`（7 个用例）、`npm run build` 通过；
+  - 用构建后的开发版应用启动隐藏窗口探针：`saveSettings({autoStart:false})` 返回 `ok`、命令行提示与保存设置不再报错；开启后注册表 Run 项写入 `electron.exe --no-sandbox "<项目路径>" --hidden`，关闭后该 Run 项被移除；探针退出后 Run 键中没有任何 DDL 残留项；
+  - 另通过主进程 inspector 观察 Electron 的 `setLoginItemSettings/getLoginItemSettings` 调用，确认关闭时 `openAtLogin=false`，证明旧逻辑是在正确完成操作后误报。
+- **状态**：修复已包含在待发布的 v0.6.0 中；打包版 v0.6.0 的同一探针验证结果见下方验证结果。
+
+### 改了什么
+
+- **后台服务 `cloud/`（Node.js 24，零第三方依赖）**：
+  - `src/auth.mjs`：用户名规则（3~32 位，不区分大小写）、密码长度校验、scrypt 加盐哈希、随机 32 字节令牌与 SHA-256 哈希、管理员密码生成；
+  - `src/db.mjs`：`openCloudDb` 建 `users`、`devices`、`tokens`、`snapshots` 4 张表（WAL、外键、`busy_timeout`）；`ensureAdmin` 由环境变量创建/重置管理员；
+  - `src/server.mjs`：`node:http` 自定义路由、JSON 请求体上限 8 MiB、安全响应头、管理后台静态文件与路径穿越防护；
+    - 账号：`POST /api/auth/register`、`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`、`GET /api/devices`；
+    - 同步：`GET /api/sync/status`、`GET /api/sync/pull`、`POST /api/sync/push`（`baseRevision` 乐观并发，冲突 HTTP 409 `sync_conflict`；服务端剥离 `settings.apiKey`）；
+    - 管理员：`POST /api/admin/login`、`GET /api/admin/overview`、`GET /api/admin/users`（搜索/状态筛选/分页）、`GET /api/admin/users/:id`（设备、同步摘要、前 100 条任务预览）、`PATCH /api/admin/users/:id/status`、`POST /api/admin/users/:id/password`、`DELETE /api/admin/users/:id`、`GET /api/admin/devices`；
+    - 令牌：用户 30 天、管理员 12 小时；停用账号、重置密码、删除用户都会撤销对应令牌；数据库只存令牌哈希；
+    - 环境变量：`DDL_CLOUD_HOST`（默认 `127.0.0.1`）、`DDL_CLOUD_PORT`（8787）、`DDL_CLOUD_DB`（`cloud/data/cloud.db`）、`DDL_ADMIN_USERNAME`（`admin`）、`DDL_ADMIN_PASSWORD`、`DDL_DISABLE_REGISTRATION`；
+  - `test/cloud.test.mjs`：6 个 Node 集成测试，覆盖静态页/健康检查、注册校验与大小写唯一、同步和 409 冲突、设置中密钥剥离、管理员概览/搜索/详情、停用/启用、密码重置、退出与删除；
+  - `package.json`、`.env.example`、`Dockerfile`、`.dockerignore`。
+- **管理员 Web 控制台 `cloud/admin/`**（原生 HTML/CSS/JS 单页，无构建步骤、无外部 CDN，CSP 只允许自身脚本）：
+  - 登录页（错误密码可见提示、登录中禁用按钮）；
+  - 概览统计卡（总用户/正常/停用/已同步/设备/云端任务/已完成/云端课程）与最近活跃用户；
+  - 用户管理：搜索、状态筛选、分页、查看详情、停用/启用、重置密码、删除；
+  - 用户详情弹窗：账号信息、设备、同步版本/统计、任务快照预览、基础设置预览（明确标注不含 API Key 与提醒开关）、底部危险操作；
+  - 设备列表页；通用确认弹窗、Toast、会话过期回登录页；`sessionStorage` 保存管理员会话。
+- **桌面端共享类型与 IPC**：
+  - `src/shared/types.ts` 新增 `CloudState`、`CloudConflictInfo`、`CloudSyncResult`、`CloudEvent`、`CloudLoginInput`、`CloudRegisterInput`、`CloudConflictStrategy` 等类型；
+  - `src/shared/api.ts` 与 `src/preload/index.ts` 新增 `getCloudState`、`loginCloud`、`registerCloud`、`logoutCloud`、`syncCloudNow`、`resolveCloudConflict`、`setCloudAutoSync`、`onCloudEvent`（返回取消订阅函数；已用隐藏 Electron 窗口验证跨 contextBridge 返回函数并收到 `cloud:event`）。
+- **桌面端主进程 `src/main/cloudSync.ts`**（新）：
+  - `CloudSyncManager`：配置存 `userData/cloud-sync.json`（服务器地址、令牌、用户名/昵称、设备 ID、`baseRevision`、`baseHash`、自动同步开关、上次同步/消息/结果/冲突状态）；
+  - 复用 `DbService.exportBackup()`/`importBackup()` 做完整快照；同步前取服务端 revision 与本机哈希，区分未改/可推送/可拉取/双方修改冲突；首次登录时按云端有无快照、本机有无课程/任务/通知决定上传、下载或冲突；
+  - 冲突不自动合并，`resolveConflict('pull-remote' | 'push-local')` 由用户明确选择；推送/拉取成功保存新基线与版本；
+  - 自动同步 30 秒间隔，启动后约 4 秒先检查一次；事件发给所有窗口，自动事件有去重；
+  - 401 会清理本地登录状态并提示重新登录；登录/注册成功后立即同步一次。
+- **主进程与渲染进程接线**：
+  - `src/main/cloudIpc.ts` 注册 `cloud:state/login/register/logout/sync-now/resolve-conflict/set-auto-sync` 等 IPC；
+  - `src/main/index.ts` 在 `app.whenReady` 中创建 `CloudSyncManager`（设备名取 `os.hostname()`）并注册 IPC；启动自动同步、退出时 `dispose()`；云事件广播给所有 Electron 窗口；
+  - `src/renderer/src/components/CloudSyncPanel.tsx`（新）：设置页的云同步面板——服务器地址、登录/注册切换、昵称（注册时）、用户名/密码、注册并同步/登录并同步；已登录显示账号、服务器、设备、上次同步、同步版本、自动同步开关、立即同步、退出；冲突时显示差异与「用云端覆盖本机 / 用本机覆盖云端」及二次确认；`onDataChanged` 在拉取成功后刷新任务与设置；
+  - `SettingsPage.tsx` 挂载该面板并更新页头说明；`App.tsx` 订阅 `cloud:event`，自动拉取后重新读取任务与设置并 Toast；`note.tsx` 订阅事件，数据变化时重新读取未完成任务；`Sidebar.tsx` 本地数据卡改成「本地优先 · 可在设置中开启多电脑云同步」；`styles.css` 增加云同步面板样式。
+- **启动与配置**：根 `package.json` 增加 `cloud:start`（`node --env-file-if-exists=cloud/.env cloud/src/server.mjs`）与 `cloud:test`；新增根目录 `启动后台管理.cmd`（Node 版本检查、启动服务、打开 `/admin/`）；`.gitignore` 忽略 `cloud/data/` 但保留 `cloud/.env.example`；版本 0.6.0。
+- **文档与截图**：新增 `docs/cloud.md`（启动、环境变量、局域网/Docker/HTTPS、API、鉴权、冲突与限制）；更新 README、设计说明、AI 使用说明、真实试用清单和本记录；新增 `docs/screenshots/v0.6-admin-overview.png`、`v0.6-admin-users.png`、`v0.6-admin-user-detail.png`、`v0.6-desktop-cloud-sync.png`。
+
+### 为什么这样做
+
+- 手机端和 QQ/微信登录缺少凭证，且用户最终明确只做后台管理和数据互通；用账号密码 + 自建后台可以在没有第三方平台的条件下先把“多台电脑共享数据”做完整；
+- 后台零第三方依赖，直接用 Node 24 的 `node:http`/`node:sqlite`，不需要额外安装包，便于本机启动和 Docker 部署；
+- 用每用户一份完整快照 + revision 乐观并发 + 本地基线哈希，改造成本低、规则可解释；冲突让用户在两个明确覆盖方向中二选一，避免静默覆盖或未经确认的自动合并造成丢数据；
+- API Key、提醒开关等设备本地设置沿用原备份的边界，不进入云端；管理员控制台只能预览任务和基础设置；
+- 自动同步 30 秒一次，事件驱动窗口刷新，保持“不抢画面”：只在后台刷新和右下角 Toast，不隐藏/不唤起/不聚焦主窗口；便签维持现有桌面层 Owner 策略。
+
+### 验证结果
+
+- `npm run typecheck`：通过。
+- `npm test`：9 个测试文件、**74 个用例**全部通过（原 65 个 + 云同步 6 个 + 开机自启动回归 3 个；云同步中 1 个用真实 better-sqlite3 双数据库完成注册上传、第二数据库登录下载、任务/子任务/通知/课程/设置往返，并确认 API Key、提醒开关、提前提醒分钟数留在本机）。
+- `npm run cloud:test`：后台 6 个集成测试通过；`cloud` 目录内 `npm test` 亦通过。
+- `npm run build`：主进程、预加载与三个渲染入口构建通过。
+- **管理控制台无界面 Edge（CDP）验证**：错误密码显示“管理员用户名或密码错误”；管理员登录进入概览，8 张统计卡、最近用户、用户列表、搜索 `ali`、用户详情（含任务标题和“第 1 版”同步版本）均正确；页面异常 0、控制台错误 0；截图已保存。
+- **桌面端隐藏 Electron 端到端（临时后台 + 两个隔离 `DDL_USER_DATA_DIR`）**：
+  - A：载入示例数据（6 个任务）→ 设置页「注册新账号」→ 提示“账号创建成功，已把本机数据上传到云端（第 1 版）”；后台管理 API 查看该用户 `revision=1`、`taskCount=6`、1 台设备；
+  - 模拟另一台设备用 A 的令牌推送第 2 版（新增“远程新增任务”，7 个任务）→ 约 30 秒内 A 自动拉取并提示“已从云端下载数据（第 2 版）”，状态 `baseRevision=2, lastResultKind=pulled`，任务页出现远程新任务；
+  - B（全新数据目录）：设置页「登录已有账号」→ 提示“登录成功，已从云端下载数据（第 2 版）”，状态 `baseRevision=2`，任务页同时出现示例任务和“远程新增任务”；
+  - 两个窗口页面异常均为 0；A 注册/自动拉取使用真实后台 IPC 与 SQLite。
+- **预加载事件桥**：隐藏 Electron 测试确认 `window.api.onCloudEvent` 返回取消订阅函数，主进程发送的 `cloud:event` 能到达渲染进程（`BRIDGE_RESULT.offType=function`、`EVENT_RECEIVED` 包含事件）。
+- **开机自启动修复验证**：开发版隐藏窗口通过 `window.api.saveSettings` 对 `autoStart` 做 `false → true → false`；三次都返回成功（此前 `false` 两次都会抛出“无法更新开机自启动设置”）；开启后 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `com.okuki.ddlmanager` 项，关闭后移除，最终探针清理无残留。
+- **后台服务**：6 个 Node 集成测试覆盖注册校验、重复用户名、错误密码、不透明随机令牌（数据库只存哈希）、同步冲突、管理员登录、搜索、详情、停用/启用、密码重置与令牌失效、删除；本地 `.dev-data` 测试服务使用随机端口和临时数据库，不触碰用户真实后台数据。
+- **打包验证**：版本 0.6.0；`release/DDL-Manager-Setup-0.6.0.exe`（133,952,362 字节，SHA-256 `20F7B060B1BF3E24D13F6F90496297425EF1FA84A6E75781A64E241C8DDB28B6`）、`.blockmap`（140,420 字节）与 `release/安装 DDL 管家.cmd` 生成；`app.asar` 内 package.json 版本为 0.6.0；打包后运行 `stamp:win`，主 exe、安装包和 Electron 测试 exe 为 Medium。第一次 `npm run dist:win` 在 electron-builder 下载 Electron 时遇到 `ECONNRESET`，改用 README 记录的缓存 zip（`--config.electronDist`）完成。
+- **打包版开机自启动修复验证**：用 v0.6.0 便携版以 `--no-sandbox --hidden`、临时数据目录和远程调试端口启动，通过 `window.api.saveSettings` 依次保存 `autoStart=false → true → false`：三次都返回 ok（修复前 false 两次都报错）；开启后 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入 `com.okuki.ddlmanager` 项，关闭后移除；探针结束并清理后 Run 键中没有 DDL 残留项。
+- **未验证**：真实第二台电脑/真实局域网/公网、Windows 防火墙、HTTPS 反向代理、Docker 运行、真实多设备并发修改；管理员控制台的停用/启用、重置密码、删除按钮未在无界面浏览器中逐项点击（对应 API 已有集成测试）；真实注销/重新登录后开机自启动是否拉起应用未验证。
+
+### 下一步
+
+- 用户启动后台服务后，用管理员账号登录 `http://127.0.0.1:8787/admin/` 查看真实账号与用户；在第二台电脑（或第二个数据目录）验证真实数据互通；
+- 若需要跨电脑使用，按 `docs/cloud.md` 将 `DDL_CLOUD_HOST` 设为 `0.0.0.0` 并放行 8787 端口；公网使用前配置 HTTPS 反向代理和强管理员密码，按需关闭自助注册；
+- 用两台真实设备验证：同时修改同一个任务时的冲突二选一、停用账号后的登录失效、重置密码后的重登、管理员控制台的实际点击操作；
+- 后续若仍需要手机端或 QQ/微信登录，应先确认平台开放接口、应用审核和用户授权凭证，再单独立项。

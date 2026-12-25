@@ -11,6 +11,7 @@ import {
   Upload
 } from 'lucide-react'
 import type { SettingsInput, SettingsView } from '@shared/types'
+import { CloudSyncPanel } from '../components/CloudSyncPanel'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 
 const REMINDER_LEAD_OPTIONS = [
@@ -201,7 +202,7 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
           <div className="eyebrow">设置</div>
           <h1 className="page-title">让 AI 读懂你的通知</h1>
           <p className="page-sub">
-            填写模型服务、每天可投入的时间、提醒与启动选项。所有配置只保存在这台电脑上。
+            填写模型服务、每天可投入的时间、提醒与启动选项；云同步为可选项，启用后会连接你填写的后台。
           </p>
         </div>
       </header>
@@ -389,6 +390,8 @@ export function SettingsPage({ settings, onSave, onDataChanged }: SettingsPagePr
             ) : null}
           </div>
         </section>
+
+        <CloudSyncPanel onDataChanged={onDataChanged} />
 
         <section className="card card-pad settings-explain">
           <h2>AI 在应用里做什么？</h2>

@@ -1,5 +1,11 @@
 import type {
   AppInfo,
+  CloudConflictStrategy,
+  CloudEvent,
+  CloudLoginInput,
+  CloudRegisterInput,
+  CloudState,
+  CloudSyncResult,
   Course,
   ExportDataResult,
   ImportDataResult,
@@ -56,4 +62,15 @@ export interface DdlApi {
   noteDragStart(): void
   noteDragMove(): void
   noteDragEnd(): void
+
+  // v0.6：多电脑云同步（账号密码 + 自建后台）
+  getCloudState(): Promise<CloudState>
+  loginCloud(input: CloudLoginInput): Promise<CloudSyncResult>
+  registerCloud(input: CloudRegisterInput): Promise<CloudSyncResult>
+  logoutCloud(): Promise<CloudState>
+  syncCloudNow(): Promise<CloudSyncResult>
+  resolveCloudConflict(strategy: CloudConflictStrategy): Promise<CloudSyncResult>
+  setCloudAutoSync(enabled: boolean): Promise<CloudState>
+  /** 订阅自动同步事件；返回取消订阅函数。 */
+  onCloudEvent(callback: (event: CloudEvent) => void): () => void
 }

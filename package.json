@@ -1,6 +1,6 @@
 {
   "name": "ddl-manager",
-  "version": "0.5.7",
+  "version": "0.6.0",
   "description": "DDL 管家 —— 把课程通知变成可执行的任务清单",
   "main": "out/main/index.js",
   "author": "okuki",
@@ -13,7 +13,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "stamp:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stamp-windows-integrity.ps1",
-    "dist:win": "electron-vite build && electron-builder --win nsis && node scripts/copy-installer-launcher.mjs && npm run stamp:win"
+    "dist:win": "electron-vite build && electron-builder --win nsis && node scripts/copy-installer-launcher.mjs && npm run stamp:win",
+    "cloud:start": "node --env-file-if-exists=cloud/.env cloud/src/server.mjs",
+    "cloud:test": "node --test cloud/test/cloud.test.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

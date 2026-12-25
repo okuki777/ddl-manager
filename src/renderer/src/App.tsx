@@ -67,6 +67,28 @@ export default function App() {
   }, [reload])
 
   useEffect(() => {
+    const off = window.api.onCloudEvent((event) => {
+      if (event.dataChanged) {
+        void (async () => {
+          try {
+            await reload()
+            const settingsView = await window.api.getSettings()
+            setSettings(settingsView)
+            showToast(event.message || '已从云端同步', 'success')
+          } catch (error) {
+            showToast(friendlyError(error, '刷新云端数据失败'), 'error')
+          }
+        })()
+      } else if (event.kind === 'conflict') {
+        showToast('云端与本机都有新修改，请到「设置 → 云同步」处理', 'info')
+      } else if (event.kind === 'error') {
+        showToast(event.message || '云同步失败', 'error')
+      }
+    })
+    return off
+  }, [reload, showToast])
+
+  useEffect(() => {
     let active = true
 
     void (async () => {

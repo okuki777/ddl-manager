@@ -214,3 +214,59 @@ export interface ImportDataResult {
   message?: string
   imported?: { courses: number; tasks: number; notices: number }
 }
+
+/** 云同步结果类型；conflict 表示本机和云端都有尚未合并的修改。 */
+export type CloudSyncKind = 'pushed' | 'pulled' | 'up-to-date' | 'conflict' | 'error'
+
+export type CloudEventSource = 'auto' | 'auth'
+
+export interface CloudState {
+  serverUrl: string
+  loggedIn: boolean
+  username: string | null
+  displayName: string | null
+  deviceName: string
+  autoSync: boolean
+  baseRevision: number
+  lastSyncAt: string | null
+  lastMessage: string | null
+  lastResultKind: CloudSyncKind | null
+  needsResolution: boolean
+}
+
+export interface CloudConflictInfo {
+  serverRevision: number
+  serverUpdatedAt: string | null
+  localTaskCount: number
+  serverTaskCount: number
+  localHasData: boolean
+  serverHasData: boolean
+}
+
+export interface CloudSyncResult {
+  kind: CloudSyncKind
+  message: string
+  state: CloudState
+  conflict?: CloudConflictInfo
+}
+
+export interface CloudEvent {
+  kind: CloudSyncKind
+  message: string
+  dataChanged: boolean
+  source: CloudEventSource
+}
+
+export interface CloudLoginInput {
+  serverUrl: string
+  username: string
+  password: string
+}
+
+export interface CloudRegisterInput extends CloudLoginInput {
+  displayName?: string
+}
+
+export type CloudConflictStrategy = 'pull-remote' | 'push-local'
+
+export type CloudSyncReason = 'manual' | 'auto' | 'auth'

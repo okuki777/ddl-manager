@@ -91,8 +91,8 @@ export function Sidebar({ active, version, onNavigate, onNew }: SidebarProps) {
         <div className="local-card">
           <Database size={16} />
           <div>
-            <strong>本地数据</strong>
-            <span>任务与课程保存在这台电脑上</span>
+            <strong>本地优先</strong>
+            <span>可在设置中开启多电脑云同步</span>
           </div>
         </div>
         <div className="version">{version ? `v${version}` : ''}</div>

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DDL 管家 · 后台管理</title>
+    <link rel="icon" type="image/svg+xml" href="/admin/favicon.svg" />
+    <link rel="stylesheet" href="/admin/assets/admin.css" />
+  </head>
+  <body>
+    <div id="login-view" class="login-shell">
+      <div class="login-orbit login-orbit-one" aria-hidden="true"></div>
+      <div class="login-orbit login-orbit-two" aria-hidden="true"></div>
+      <form id="login-form" class="login-card" autocomplete="off">
+        <div class="brand-mark brand-mark-large" aria-hidden="true">D</div>
+        <p class="eyebrow">DDL MANAGER</p>
+        <h1>后台管理系统</h1>
+        <p class="login-lead">管理 DDL 管家用户、设备与云端同步数据。账号密码与桌面端用户体系分离。</p>
+
+        <label class="field">
+          <span>管理员用户名</span>
+          <input id="login-username" name="username" type="text" maxlength="32" autocomplete="username" placeholder="例如 admin" required />
+        </label>
+        <label class="field">
+          <span>管理员密码</span>
+          <input id="login-password" name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="请输入管理员密码" required />
+        </label>
+
+        <div id="login-error" class="form-error" role="alert" hidden></div>
+
+        <button id="login-submit" class="btn btn-primary btn-block" type="submit">
+          <span class="btn-label">登录管理后台</span>
+        </button>
+        <p class="login-note">管理员密码由服务器启动参数 <code>DDL_ADMIN_PASSWORD</code> 管理。</p>
+      </form>
+    </div>
+
+    <div id="app-view" class="app-shell" hidden>
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <div class="brand-mark" aria-hidden="true">D</div>
+          <div>
+            <strong>DDL 管理后台</strong>
+            <span>Cloud Console</span>
+          </div>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="后台导航">
+          <button class="nav-item is-active" type="button" data-view="overview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>
+            概览
+          </button>
+          <button class="nav-item" type="button" data-view="users">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2" /><path d="M3.5 20c.5-3.2 2.7-5 5.5-5s5 1.8 5.5 5" /><path d="M16 6.2a3 3 0 0 1 0 5.6M17.5 15.2c1.8.5 3 1.9 3.3 4.3" /></svg>
+            用户管理
+          </button>
+          <button class="nav-item" type="button" data-view="devices">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
+            设备
+          </button>
+        </nav>
+
+        <div class="sidebar-foot">
+          <div class="admin-chip">
+            <span class="admin-avatar" id="admin-avatar">A</span>
+            <div>
+              <strong id="admin-name">管理员</strong>
+              <span id="admin-username">@admin</span>
+            </div>
+          </div>
+          <button id="logout-btn" class="nav-item nav-item-muted" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H10" /><path d="M14 8l4 4-4 4M18 12H9" /></svg>
+            退出登录
+          </button>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow" id="page-eyebrow">OVERVIEW</p>
+            <h1 id="page-title">概览</h1>
+            <p id="page-subtitle" class="page-subtitle">查看注册用户、设备与云端同步概况。</p>
+          </div>
+          <button id="refresh-btn" class="btn btn-secondary" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7" /><path d="M20 4v7h-7" /></svg>
+            刷新
+          </button>
+        </header>
+
+        <section id="view-overview" class="view">
+          <div id="overview-stats" class="stats-grid" aria-live="polite"></div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>最近活跃用户</h2>
+                <p class="panel-sub">按最近同步或登录时间排序</p>
+              </div>
+              <button class="btn btn-ghost" type="button" data-goto="users">查看全部</button>
+            </div>
+            <div id="recent-users" class="table-wrap"></div>
+          </div>
+          <div class="safety-note">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3.5v5.3c0 4.4-3.2 8.2-8 9.2-4.8-1-8-4.8-8-9.2V6.5L12 3z" /><path d="M8.8 12.2l2.2 2.1 4.3-4.4" /></svg>
+            <p><strong>数据边界：</strong>云端只保存课程、任务、通知与基础设置快照；用户 API Key 和提醒开关只留在各自设备，不会上传。</p>
+          </div>
+        </section>
+
+        <section id="view-users" class="view" hidden>
+          <div class="panel">
+            <form id="users-filter" class="toolbar" autocomplete="off">
+              <label class="search-box">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
+                <input id="users-query" type="search" maxlength="100" placeholder="搜索用户名或昵称" aria-label="搜索用户" />
+              </label>
+              <label class="select-wrap">
+                <span class="sr-only">账号状态</span>
+                <select id="users-status">
+                  <option value="all">全部状态</option>
+                  <option value="active">正常</option>
+                  <option value="disabled">已停用</option>
+                </select>
+              </label>
+              <button class="btn btn-secondary" type="submit">搜索</button>
+            </form>
+            <div id="users-table" class="table-wrap" aria-live="polite"></div>
+            <div class="pagination" id="users-pagination"></div>
+          </div>
+        </section>
+
+        <section id="view-devices" class="view" hidden>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>已登录设备</h2>
+                <p class="panel-sub">显示每台电脑最近一次登录或同步的时间，最多显示最近 500 台设备</p>
+              </div>
+            </div>
+            <div id="devices-table" class="table-wrap" aria-live="polite"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="user-modal" class="modal-backdrop" hidden>
+      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">USER DETAIL</p>
+            <h2 id="user-modal-title">用户详情</h2>
+          </div>
+          <button class="icon-btn" type="button" data-close="user-modal" aria-label="关闭">×</button>
+        </header>
+        <div id="user-modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <div id="confirm-modal" class="modal-backdrop" hidden>
+      <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h2 id="confirm-title">确认操作</h2>
+        <p id="confirm-message" class="confirm-message"></p>
+        <div class="modal-actions">
+          <button id="confirm-cancel" class="btn btn-ghost" type="button">取消</button>
+          <button id="confirm-ok" class="btn btn-danger" type="button">确认</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="password-modal" class="modal-backdrop" hidden>
+      <form id="password-form" class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">RESET PASSWORD</p>
+            <h2 id="password-modal-title">重置用户密码</h2>
+          </div>
+          <button class="icon-btn" type="button" data-close="password-modal" aria-label="关闭">×</button>
+        </header>
+        <p class="confirm-message">为用户 <strong id="password-target"></strong> 设置新密码。保存后该用户在所有设备上的登录都会失效，需要重新登录。</p>
+        <label class="field">
+          <span>新密码（至少 8 个字符）</span>
+          <input id="new-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required />
+        </label>
+        <label class="field">
+          <span>再次输入新密码</span>
+          <input id="new-password-confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" required />
+        </label>
+        <div id="password-error" class="form-error" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" type="button" data-close="password-modal">取消</button>
+          <button id="password-submit" class="btn btn-primary" type="submit">重置密码</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <script src="/admin/assets/admin.js" type="module"></script>
+  </body>
+</html>
