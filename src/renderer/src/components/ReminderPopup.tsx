@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import { BellRing, X } from 'lucide-react'
+import { BellRing, Repeat, X } from 'lucide-react'
 import { reminderRemainingText } from '@shared/reminders'
 import type { ReminderToastPayload } from '@shared/types'
 
@@ -14,6 +14,7 @@ interface ReminderPopupProps {
  */
 export function ReminderPopup({ payload }: ReminderPopupProps) {
   const { reminder, pendingCount, durationMs } = payload
+  const isRepeat = reminder.kind === 'repeat'
 
   const act = (action: 'view' | 'dismiss'): void => {
     void window.api.toastAction(action)
@@ -22,31 +23,47 @@ export function ReminderPopup({ payload }: ReminderPopupProps) {
   return (
     <div className="toast-shell">
       <div
-        className={`toast ${reminder.overdue ? 'is-overdue' : ''}`}
+        className={`toast ${reminder.overdue ? 'is-overdue' : ''} ${isRepeat ? 'is-repeat' : ''}`}
         role="button"
         tabIndex={-1}
         title="点击打开 DDL 管家"
         onClick={() => act('view')}
       >
         <div className="toast-icon">
-          <BellRing size={19} />
+          {isRepeat ? <Repeat size={19} /> : <BellRing size={19} />}
         </div>
 
         <div className="toast-content">
           <div className="toast-heading">
             <span>DDL 管家</span>
             <span className="toast-dot" />
-            <span>截止提醒</span>
+            <span>{isRepeat ? '每日打卡' : '截止提醒'}</span>
           </div>
           <div className="toast-title">{reminder.title}</div>
           <div className="toast-meta">
             {reminder.courseName ? (
               <span className="toast-course">{reminder.courseName}</span>
             ) : null}
-            <span>{dayjs(reminder.dueAt).format('M月D日 HH:mm')} 截止</span>
-            <span className={reminder.overdue ? 'toast-overdue' : ''}>
-              {reminderRemainingText(reminder)}
-            </span>
+            {reminder.kind === 'repeat' ? (
+              <>
+                <span>已完成 {reminder.repeatDone}/{reminder.repeatTarget} 次</span>
+                {reminder.dueAt ? (
+                  <span className={reminder.overdue ? 'toast-overdue' : ''}>
+                    目标 {dayjs(reminder.dueAt).format('M月D日')}
+                    {reminder.overdue ? '（已过）' : ''}
+                  </span>
+                ) : (
+                  <span>{reminder.reminderTime} 提醒</span>
+                )}
+              </>
+            ) : (
+              <>
+                <span>{dayjs(reminder.dueAt).format('M月D日 HH:mm')} 截止</span>
+                <span className={reminder.overdue ? 'toast-overdue' : ''}>
+                  {reminderRemainingText(reminder)}
+                </span>
+              </>
+            )}
             {pendingCount > 0 ? <span>还有 {pendingCount} 个</span> : null}
           </div>
         </div>

@@ -23,6 +23,10 @@ function makeTask(
     updated_at: '',
     course_name: '数据库原理',
     course_color: null,
+    repeat_target: null,
+    repeat_remind_time: null,
+    repeat_done: 0,
+    repeat_last_checkin_date: null,
     subtasks: []
   }
 }

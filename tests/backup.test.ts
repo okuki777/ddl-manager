@@ -98,4 +98,31 @@ describe('备份文件校验', () => {
     expect(parseBackupJson(JSON.stringify(badDate)).ok).toBe(false)
     expect(parseBackupJson(JSON.stringify(badApi)).ok).toBe(false)
   })
+
+  it('包含周期次数和打卡日期的备份可以通过校验', () => {
+    const backup = validBackup()
+    backup.tasks[0] = {
+      ...backup.tasks[0],
+      repeat_target: 15,
+      repeat_remind_time: '20:00',
+      repeat_checkins: ['2026-12-26', '2026-12-27']
+    }
+    const result = parseBackupJson(JSON.stringify(backup))
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.data.tasks[0].repeat_checkins).toHaveLength(2)
+  })
+
+  it('周期次数或打卡日期不合法时指出位置', () => {
+    const badTarget = validBackup()
+    badTarget.tasks[0].repeat_target = 1
+    const badDate = validBackup()
+    badDate.tasks[0].repeat_checkins = ['2026-12-26', '下周三']
+
+    const a = parseBackupJson(JSON.stringify(badTarget))
+    const b = parseBackupJson(JSON.stringify(badDate))
+    expect(a.ok).toBe(false)
+    expect(b.ok).toBe(false)
+    if (!a.ok) expect(a.errors.some((error) => error.includes('tasks.0.repeat_target'))).toBe(true)
+    if (!b.ok) expect(b.errors.some((error) => error.includes('tasks.0.repeat_checkins'))).toBe(true)
+  })
 })

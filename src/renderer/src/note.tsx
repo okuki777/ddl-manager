@@ -10,6 +10,12 @@ import {
   X
 } from 'lucide-react'
 import { getStickyNoteTasks } from '@shared/note'
+import {
+  formatRepeatProgress,
+  isCheckedInOn,
+  isRepeatTask,
+  localDateString
+} from '@shared/repeat'
 import type { TaskWithSubtasks } from '@shared/types'
 import './note.css'
 
@@ -51,6 +57,7 @@ function NoteApp() {
   const [tasks, setTasks] = useState<TaskWithSubtasks[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [completingId, setCompletingId] = useState<number | null>(null)
+  const [today, setToday] = useState(localDateString)
   const draggingRef = useRef(false)
   const [dragging, setDragging] = useState(false)
 
@@ -99,12 +106,27 @@ function NoteApp() {
     return off
   }, [load])
 
-  const completeTask = async (id: number): Promise<void> => {
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const current = localDateString()
+      if (current !== today) {
+        setToday(current)
+        void load()
+      }
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [load, today])
+
+  const completeTask = async (task: TaskWithSubtasks): Promise<void> => {
     if (completingId !== null) return
-    setCompletingId(id)
+    setCompletingId(task.id)
     setError(null)
     try {
-      await window.api.setTaskStatus(id, 'done')
+      if (isRepeatTask(task)) {
+        await window.api.checkInTask(task.id)
+      } else {
+        await window.api.setTaskStatus(task.id, 'done')
+      }
       await load()
     } catch (err) {
       setError(errorText(err))
@@ -203,17 +225,33 @@ function NoteApp() {
           {tasks?.map((task) => {
             const due = getDueInfo(task)
             const completing = completingId === task.id
+            const repeat = isRepeatTask(task)
+            const checkedToday = repeat && isCheckedInOn(task, today)
             return (
               <article className="note-task" key={task.id}>
                 <button
                   type="button"
-                  className={`note-check ${completing ? 'is-completing' : ''}`}
+                  className={`note-check ${completing ? 'is-completing' : ''} ${
+                    checkedToday ? 'is-checked-today' : ''
+                  }`}
                   role="checkbox"
-                  aria-checked={false}
-                  aria-label={`完成任务：${task.title}`}
-                  title="标记为已完成"
-                  disabled={completingId !== null}
-                  onClick={() => void completeTask(task.id)}
+                  aria-checked={checkedToday}
+                  aria-label={
+                    repeat
+                      ? checkedToday
+                        ? `今日已打卡：${task.title}`
+                        : `周期任务打卡：${task.title}`
+                      : `完成任务：${task.title}`
+                  }
+                  title={
+                    repeat
+                      ? checkedToday
+                        ? '今天已经打卡，明天可以再打一次'
+                        : `今日打卡（${formatRepeatProgress(task.repeat_done, task.repeat_target ?? 0)}）`
+                      : '标记为已完成'
+                  }
+                  disabled={completingId !== null || checkedToday}
+                  onClick={() => void completeTask(task)}
                 >
                   {completing ? <LoaderCircle size={13} className="note-spin" /> : <Check size={13} />}
                 </button>
@@ -225,6 +263,15 @@ function NoteApp() {
                     {task.course_name ? (
                       <span className="note-course" title={task.course_name}>
                         {task.course_name}
+                      </span>
+                    ) : null}
+                    {repeat && task.repeat_target !== null ? (
+                      <span
+                        className={`note-repeat ${checkedToday ? 'is-checked-today' : ''}`}
+                        title={checkedToday ? '今天已经打卡，明天可以再打一次' : '每天最多打卡一次'}
+                      >
+                        {formatRepeatProgress(task.repeat_done, task.repeat_target)}
+                        {checkedToday ? ' · 今日已打卡' : ' · 今日未打卡'}
                       </span>
                     ) : null}
                     <span
@@ -241,7 +288,7 @@ function NoteApp() {
           })}
         </section>
 
-        <footer className="note-footer">拖动顶部移动 · 点圆圈完成 · 不遮挡其他窗口</footer>
+        <footer className="note-footer">拖动顶部移动 · 点圆圈完成/打卡 · 不遮挡其他窗口</footer>
       </div>
     </div>
   )

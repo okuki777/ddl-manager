@@ -1,6 +1,7 @@
 import dayjs from 'dayjs'
 import type { ModelConfig } from './db'
 import { normalizeParsedNotice, parseNoticeResponse } from '../shared/ai'
+import { inferRepeatTargetFromText } from '../shared/repeat'
 import type { ParsedNotice } from '../shared/types'
 
 export interface ChatMessage {
@@ -58,6 +59,7 @@ export function buildMessages(rawText: string, context: ParseContext): ChatMessa
 8. confidence 是你对整条解析的把握（0~1 的小数）。
 9. date_evidence 填你在原文中找到的截止时间表述（例如“下周一 24:00 前”），没有就填 null。
 10. notes 可以写一句需要学生注意、但其他字段放不下的信息；没有就填 null。
+11. 如果通知要求在截止日期前重复完成若干次（例如“1月14日前完成15次校园跑”“累计打卡20次”），repeat_target 填需要完成的总次数（2~999 的整数），并把 title 写成任务本身（例如“校园跑”），不要把日期和次数写进 title。只要求做一次的任务、以及“第三次作业”这类序号，repeat_target 都填 null。如果明确要求重复完成但次数无法确定，repeat_target 填 null 并把 "repeat_target" 放进 missing_fields。
 
 只输出下面这个 JSON 结构：
 {
@@ -70,7 +72,8 @@ export function buildMessages(rawText: string, context: ParseContext): ChatMessa
   "deliverables": ["交付物"],
   "subtasks": [{ "title": "具体步骤", "est_minutes": 60 }],
   "missing_fields": ["缺失的字段名"],
-  "notes": "注意事项或 null"
+  "notes": "注意事项或 null",
+  "repeat_target": null
 }`
 
   const user = `已有课程：${courseLine}
@@ -167,7 +170,13 @@ export async function parseNoticeText(
 
     const parsed = parseNoticeResponse(raw)
     if (parsed.ok) {
-      return { ok: true, data: normalizeParsedNotice(parsed.data) }
+      const data = normalizeParsedNotice(parsed.data)
+      // 即使模型把标题清理成“校园跑”且忘了填 repeat_target，
+      // 也从原始通知里的“完成15次”兜底识别，避免周期任务漏识别。
+      if (data.repeat_target === null) {
+        data.repeat_target = inferRepeatTargetFromText(rawText)
+      }
+      return { ok: true, data }
     }
 
     lastErrors = parsed.errors

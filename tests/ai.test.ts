@@ -26,7 +26,8 @@ function validNotice(): ParsedNotice {
       { title: '写报告', est_minutes: 90 }
     ],
     missing_fields: [],
-    notes: null
+    notes: null,
+    repeat_target: null
   }
 }
 
@@ -100,6 +101,23 @@ describe('结果归一化', () => {
     expect(normalized.missing_fields).toEqual(['课程', '截止时间'])
     expect(normalized.notes).toBeNull()
   })
+
+  it('模型漏填周期次数时，从标题里的“完成15次”兜底识别', () => {
+    const input: ParsedNotice = {
+      ...validNotice(),
+      title: '1月14日前完成15次校园跑',
+      repeat_target: null
+    }
+    expect(normalizeParsedNotice(input).repeat_target).toBe(15)
+  })
+
+  it('旧模型没有 repeat_target 字段时按普通任务处理，不导致解析失败', () => {
+    const legacy: Partial<ParsedNotice> = { ...validNotice() }
+    delete legacy.repeat_target
+    const result = parseNoticeResponse(JSON.stringify(legacy))
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.data.repeat_target).toBeNull()
+  })
 })
 
 describe('提示词上下文', () => {
@@ -110,6 +128,8 @@ describe('提示词上下文', () => {
     expect(system).toContain('2026年12月20日')
     expect(system).toContain('周日')
     expect(system).toContain('只输出一个 JSON 对象')
+    expect(system).toContain('repeat_target')
+    expect(system).toContain('完成15次校园跑')
     expect(user).toContain('数据库原理')
     expect(user).toContain('作业下周五交')
   })
@@ -135,6 +155,28 @@ describe('解析失败重试一次', () => {
     expect(calls[1].some((message) => message.content.includes('不符合要求'))).toBe(true)
     if (result.ok) {
       expect(result.data.due_at).toBe('2026-12-25T23:59')
+    }
+  })
+
+  it('模型返回普通标题但漏填 repeat_target 时，仍能从原文识别周期次数', async () => {
+    const fakeChat = async (): Promise<string> =>
+      JSON.stringify({
+        ...validNotice(),
+        title: '校园跑',
+        due_at: '2027-01-14T23:59',
+        repeat_target: null
+      })
+    const result = await parseNoticeText(
+      '1.14号前完成15次校园跑',
+      { now: '2026-12-25T18:30:00', courses: [] },
+      { apiBase: 'http://localhost', model: 'mock', apiKey: 'test' },
+      fakeChat
+    )
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.data.title).toBe('校园跑')
+      expect(result.data.repeat_target).toBe(15)
+      expect(result.data.due_at).toBe('2027-01-14T23:59')
     }
   })
 

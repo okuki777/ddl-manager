@@ -35,6 +35,10 @@ export interface DdlApi {
   updateTask(id: number, input: TaskInput): Promise<TaskWithSubtasks>
   deleteTask(id: number): Promise<void>
   setTaskStatus(id: number, status: TaskStatus): Promise<void>
+  /** 周期任务：完成今天的打卡一次；满目标次数后任务自动结束。 */
+  checkInTask(id: number): Promise<TaskWithSubtasks>
+  /** 周期任务：撤销今天的打卡。 */
+  undoTodayCheckIn(id: number): Promise<TaskWithSubtasks>
   setSubtaskDone(id: number, done: boolean): Promise<void>
   loadSampleData(): Promise<{ ok: boolean; message?: string }>
 

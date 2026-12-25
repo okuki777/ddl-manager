@@ -1,5 +1,11 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Plus, Repeat, Trash2 } from 'lucide-react'
+import {
+  DEFAULT_REPEAT_REMIND_TIME,
+  MAX_REPEAT_TARGET,
+  MIN_REPEAT_TARGET,
+  REPEAT_REMIND_TIME_RE
+} from '@shared/repeat'
 import type {
   Course,
   Priority,
@@ -34,6 +40,13 @@ export function TaskEditor({ task, courses, initialNote, onCancel, onSave }: Tas
   const [priority, setPriority] = useState<Priority>(task?.priority ?? 'medium')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? 'todo')
   const [note, setNote] = useState(initialNote ?? task?.note ?? '')
+  const [repeatEnabled, setRepeatEnabled] = useState(Boolean(task?.repeat_target))
+  const [repeatTarget, setRepeatTarget] = useState(
+    task?.repeat_target ? String(task.repeat_target) : ''
+  )
+  const [repeatRemindTime, setRepeatRemindTime] = useState(
+    task?.repeat_remind_time ?? DEFAULT_REPEAT_REMIND_TIME
+  )
   const [subtasks, setSubtasks] = useState<EditorSubtask[]>(() =>
     (task?.subtasks ?? []).map((subtask, index) => ({
       key: index,
@@ -77,6 +90,20 @@ export function TaskEditor({ task, courses, initialNote, onCancel, onSave }: Tas
       return
     }
 
+    let repeatTargetValue: number | null = null
+    if (repeatEnabled) {
+      const parsed = Number(repeatTarget.trim())
+      if (!Number.isInteger(parsed) || parsed < MIN_REPEAT_TARGET || parsed > MAX_REPEAT_TARGET) {
+        setError(`周期任务的目标次数需要是 ${MIN_REPEAT_TARGET}~${MAX_REPEAT_TARGET} 之间的整数。`)
+        return
+      }
+      if (!REPEAT_REMIND_TIME_RE.test(repeatRemindTime)) {
+        setError('请选择每日提醒时间。')
+        return
+      }
+      repeatTargetValue = parsed
+    }
+
     const cleanedSubtasks: SubtaskInput[] = []
     for (const item of subtasks) {
       const cleanSubtaskTitle = item.title.trim()
@@ -103,7 +130,9 @@ export function TaskEditor({ task, courses, initialNote, onCancel, onSave }: Tas
       note: note.trim() || null,
       deliverables: task?.deliverables ?? [],
       subtasks: cleanedSubtasks,
-      noticeId: task?.notice_id ?? null
+      noticeId: task?.notice_id ?? null,
+      repeatTarget: repeatTargetValue,
+      repeatRemindTime: repeatTargetValue === null ? null : repeatRemindTime
     }
 
     setSaving(true)
@@ -205,18 +234,26 @@ export function TaskEditor({ task, courses, initialNote, onCancel, onSave }: Tas
               <span className="hint">只填日期时按当天 23:59 处理</span>
             </div>
 
-            <label className="field">
-              <span className="label">状态</span>
-              <select
-                className="input select"
-                value={status}
-                onChange={(event) => setStatus(event.target.value as TaskStatus)}
-              >
-                <option value="todo">待开始</option>
-                <option value="doing">进行中</option>
-                <option value="done">已完成</option>
-              </select>
-            </label>
+            {repeatEnabled ? (
+              <div className="field">
+                <span className="label">状态</span>
+                <div className="field-static">由打卡进度自动决定</div>
+                <span className="hint">未打满前保持未完成，达到目标次数后自动结束</span>
+              </div>
+            ) : (
+              <label className="field">
+                <span className="label">状态</span>
+                <select
+                  className="input select"
+                  value={status}
+                  onChange={(event) => setStatus(event.target.value as TaskStatus)}
+                >
+                  <option value="todo">待开始</option>
+                  <option value="doing">进行中</option>
+                  <option value="done">已完成</option>
+                </select>
+              </label>
+            )}
 
             <label className="field field-wide">
               <span className="label">备注（可选）</span>
@@ -230,6 +267,66 @@ export function TaskEditor({ task, courses, initialNote, onCancel, onSave }: Tas
               />
             </label>
           </div>
+        </section>
+
+        <section className="card card-pad form-card">
+          <div className="section-head">
+            <div>
+              <h2>
+                <Repeat size={16} className="heading-icon" />
+                周期打卡
+              </h2>
+              <p className="section-sub">适合“1月14日前完成15次校园跑”这类需要反复完成的任务</p>
+            </div>
+          </div>
+
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={repeatEnabled}
+              onChange={(event) => setRepeatEnabled(event.target.checked)}
+            />
+            <span>
+              <strong>这是周期任务</strong>
+              <span className="hint">
+                每天最多打卡一次；点满目标次数后自动结束。每天到了提醒时间，如果还没打卡会弹出提醒。
+              </span>
+            </span>
+          </label>
+
+          {repeatEnabled ? (
+            <div className="form-grid repeat-form-grid">
+              <label className="field">
+                <span className="label">目标次数</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={MIN_REPEAT_TARGET}
+                  max={MAX_REPEAT_TARGET}
+                  step={1}
+                  value={repeatTarget}
+                  onChange={(event) => setRepeatTarget(event.target.value)}
+                  placeholder="例如 15"
+                />
+                <span className="hint">
+                  {task?.repeat_target
+                    ? `当前已打卡 ${task.repeat_done}/${task.repeat_target} 次；修改目标次数会按已打卡次数重新计算状态。`
+                    : `需要完成的总次数（${MIN_REPEAT_TARGET}~${MAX_REPEAT_TARGET}）`}
+                </span>
+              </label>
+
+              <label className="field">
+                <span className="label">每日提醒时间</span>
+                <input
+                  className="input"
+                  type="time"
+                  value={repeatRemindTime}
+                  onChange={(event) => setRepeatRemindTime(event.target.value)}
+                />
+                <span className="hint">每天到这个时间如果还没打卡，就提醒一次</span>
+              </label>
+            </div>
+          ) : null}
         </section>
 
         <section className="card card-pad form-card">

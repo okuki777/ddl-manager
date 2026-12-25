@@ -3,12 +3,19 @@ import {
   AlertTriangle,
   FileText,
   Plus,
+  Repeat,
   RotateCcw,
   Save,
   Settings,
   Sparkles,
   Trash2
 } from 'lucide-react'
+import {
+  DEFAULT_REPEAT_REMIND_TIME,
+  MAX_REPEAT_TARGET,
+  MIN_REPEAT_TARGET,
+  REPEAT_REMIND_TIME_RE
+} from '@shared/repeat'
 import type {
   Course,
   ParseNoticeResult,
@@ -49,6 +56,9 @@ interface Draft {
   confidence: number
   dateEvidence: string | null
   missingFields: string[]
+  repeatEnabled: boolean
+  repeatTarget: string
+  repeatRemindTime: string
 }
 
 const SAMPLE_NOTICE = `【数据库原理】各位同学：课程大作业要求提交设计报告、源码压缩包和 5 分钟演示视频，下下周五 23:59 前交到学习通。可以两人一组完成，验收时需要现场演示。请各组长汇总后提交，逾期不再补交。`
@@ -59,7 +69,8 @@ const FIELD_LABELS: Record<string, string> = {
   due_at: '截止时间',
   has_time: '具体时间',
   deliverables: '交付物',
-  subtasks: '子任务'
+  subtasks: '子任务',
+  repeat_target: '周期次数'
 }
 
 function friendlyError(error: unknown, fallback: string): string {
@@ -89,7 +100,10 @@ function buildDraft(data: ParsedNotice): Draft {
     })),
     confidence: data.confidence,
     dateEvidence: data.date_evidence,
-    missingFields: data.missing_fields
+    missingFields: data.missing_fields,
+    repeatEnabled: data.repeat_target !== null,
+    repeatTarget: data.repeat_target !== null ? String(data.repeat_target) : '',
+    repeatRemindTime: DEFAULT_REPEAT_REMIND_TIME
   }
 }
 
@@ -118,6 +132,11 @@ export function SmartInput({
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const nextKey = useRef(0)
+  const aiRepeatDefaults = useRef({
+    repeatEnabled: false,
+    repeatTarget: '',
+    repeatRemindTime: DEFAULT_REPEAT_REMIND_TIME
+  })
 
   async function handleParse(): Promise<void> {
     const raw = text.trim()
@@ -145,6 +164,11 @@ export function SmartInput({
       if (result.ok && result.data) {
         const nextDraft = buildDraft(result.data)
         nextKey.current = nextDraft.subtasks.length
+        aiRepeatDefaults.current = {
+          repeatEnabled: nextDraft.repeatEnabled,
+          repeatTarget: nextDraft.repeatTarget,
+          repeatRemindTime: nextDraft.repeatRemindTime
+        }
         setDraft(nextDraft)
         setNoticeId(result.noticeId)
       } else {
@@ -212,14 +236,34 @@ export function SmartInput({
   function handleTargetChange(value: string): void {
     if (!value) {
       setTargetTaskId(null)
+      const defaults = aiRepeatDefaults.current
+      setDraft((previous) =>
+        previous ? { ...previous, ...defaults } : previous
+      )
       return
     }
     const id = Number(value)
     const target = tasks.find((task) => task.id === id)
     if (!target) return
     setTargetTaskId(id)
-    // 更新已有任务时，沿用原来的优先级
-    updateDraft({ priority: target.priority })
+    const repeatPatch =
+      target.repeat_target !== null
+        ? {
+            repeatEnabled: true,
+            repeatTarget: String(target.repeat_target),
+            repeatRemindTime: target.repeat_remind_time ?? DEFAULT_REPEAT_REMIND_TIME
+          }
+        : aiRepeatDefaults.current
+    // 更新已有任务时沿用原来的优先级；周期任务沿用该任务已有的打卡设置。
+    setDraft((previous) =>
+      previous
+        ? {
+            ...previous,
+            priority: target.priority,
+            ...repeatPatch
+          }
+        : previous
+    )
   }
 
   async function handleSave(): Promise<void> {
@@ -241,6 +285,22 @@ export function SmartInput({
     if (targetTaskId !== null && !targetTask) {
       setSaveError('要更新的任务已经不存在，请重新选择保存方式。')
       return
+    }
+
+    let repeatTargetValue: number | null = null
+    if (draft.repeatEnabled) {
+      const parsed = Number(draft.repeatTarget.trim())
+      if (!Number.isInteger(parsed) || parsed < MIN_REPEAT_TARGET || parsed > MAX_REPEAT_TARGET) {
+        setSaveError(
+          `周期任务的目标次数需要是 ${MIN_REPEAT_TARGET}~${MAX_REPEAT_TARGET} 之间的整数。`
+        )
+        return
+      }
+      if (!REPEAT_REMIND_TIME_RE.test(draft.repeatRemindTime)) {
+        setSaveError('请选择每日提醒时间。')
+        return
+      }
+      repeatTargetValue = parsed
     }
 
     const cleanedSubtasks: SubtaskInput[] = []
@@ -269,7 +329,9 @@ export function SmartInput({
       note: draft.notes.trim() || null,
       deliverables: splitDeliverables(draft.deliverablesText),
       subtasks: cleanedSubtasks,
-      noticeId: noticeId ?? null
+      noticeId: noticeId ?? null,
+      repeatTarget: repeatTargetValue,
+      repeatRemindTime: repeatTargetValue === null ? null : draft.repeatRemindTime
     }
 
     setSaving(true)
@@ -465,7 +527,7 @@ export function SmartInput({
               </select>
               <span className="hint">
                 {targetTaskId !== null
-                  ? '会用本次解析的内容更新所选任务的标题、课程、截止时间、优先级、交付物、备注和子任务；任务状态保持原来的状态。'
+                  ? '会用本次解析的内容更新所选任务的标题、课程、截止时间、优先级、周期设置、交付物、备注和子任务；普通任务状态保持原来的状态，周期任务状态由打卡进度决定。'
                   : '也可以选择把这条通知更新到已有的任务上（例如老师改期）。'}
               </span>
             </label>
@@ -544,6 +606,52 @@ export function SmartInput({
               />
               <span className="hint">例如 实验报告、源码压缩包、演示视频</span>
             </label>
+
+            <label className="check-row field-wide">
+              <input
+                type="checkbox"
+                checked={draft.repeatEnabled}
+                onChange={(event) => updateDraft({ repeatEnabled: event.target.checked })}
+              />
+              <span>
+                <strong>
+                  <Repeat size={14} className="heading-icon" />
+                  周期任务（每天最多打卡一次）
+                </strong>
+                <span className="hint">
+                  AI 从“完成15次校园跑”这类表述中识别出周期任务；勾选后每天只能打卡一次，点满目标次数才自动结束。识别不准时可以在下方改正。
+                </span>
+              </span>
+            </label>
+
+            {draft.repeatEnabled ? (
+              <>
+                <label className="field">
+                  <span className="label">目标次数</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={MIN_REPEAT_TARGET}
+                    max={MAX_REPEAT_TARGET}
+                    step={1}
+                    value={draft.repeatTarget}
+                    onChange={(event) => updateDraft({ repeatTarget: event.target.value })}
+                    placeholder="例如 15"
+                  />
+                  <span className="hint">需要完成的总次数（{MIN_REPEAT_TARGET}~{MAX_REPEAT_TARGET}）</span>
+                </label>
+                <label className="field">
+                  <span className="label">每日提醒时间</span>
+                  <input
+                    className="input"
+                    type="time"
+                    value={draft.repeatRemindTime}
+                    onChange={(event) => updateDraft({ repeatRemindTime: event.target.value })}
+                  />
+                  <span className="hint">每天到这个时间如果还没打卡，就提醒一次</span>
+                </label>
+              </>
+            ) : null}
 
             <label className="field field-wide">
               <span className="label">备注</span>

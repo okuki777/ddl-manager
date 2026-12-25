@@ -52,6 +52,8 @@ export function registerIpc(
   ipcMain.handle('tasks:setStatus', (_event, id: number, status: TaskStatus) =>
     service.setTaskStatus(id, status)
   )
+  ipcMain.handle('tasks:checkIn', (_event, id: number) => service.checkInTask(id))
+  ipcMain.handle('tasks:undoCheckIn', (_event, id: number) => service.undoCheckIn(id))
   ipcMain.handle('subtasks:setDone', (_event, id: number, done: boolean) =>
     service.setSubtaskDone(id, done)
   )

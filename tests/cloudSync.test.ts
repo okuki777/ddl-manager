@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -301,6 +302,21 @@ describe('cloud sync manager', () => {
         deliverables: ['实验报告'],
         subtasks: [{ title: '第一步', est_minutes: 30, done: false }]
       })
+      const repeatTask = serviceA.createTask({
+        title: '校园跑',
+        courseName: '体育',
+        dueAt: '2099-01-14T23:59',
+        hasTime: false,
+        priority: 'medium',
+        status: 'todo',
+        note: null,
+        deliverables: [],
+        subtasks: [],
+        repeatTarget: 3,
+        repeatRemindTime: '20:00'
+      })
+      const yesterday = dayjs().subtract(1, 'day').format('YYYY-MM-DD')
+      serviceA.checkInTask(repeatTask.id, yesterday)
 
       const managerA = new CloudSyncManager({
         configPath: path.join(dir, 'device-a.json'),
@@ -329,10 +345,18 @@ describe('cloud sync manager', () => {
       expect(loggedIn.kind).toBe('pulled')
 
       const tasksOnB = serviceB.listTasks()
-      expect(tasksOnB.map((task) => task.title)).toEqual(['真实数据库任务'])
+      expect(tasksOnB.map((task) => task.title)).toEqual(['真实数据库任务', '校园跑'])
       expect(tasksOnB[0].note).toBe('真实数据库备注')
       expect(tasksOnB[0].subtasks[0].title).toBe('第一步')
       expect(tasksOnB[0].deliverables).toEqual(['实验报告'])
+      const repeatOnB = tasksOnB.find((task) => task.title === '校园跑')
+      expect(repeatOnB).toMatchObject({
+        repeat_target: 3,
+        repeat_remind_time: '20:00',
+        repeat_done: 1,
+        repeat_last_checkin_date: yesterday,
+        status: 'doing'
+      })
       expect(serviceB.getModelConfig().apiKey).toBe('device-b-local-key')
       expect(serviceB.getSettingsView().remindersEnabled).toBe(false)
       expect(serviceB.getSettingsView().reminderLeadMinutes).toBe(30)
@@ -340,11 +364,19 @@ describe('cloud sync manager', () => {
       expect(serviceB.getSettingsView().model).toBe('shared-model')
 
       serviceB.setTaskStatus(tasksOnB[0].id, 'done')
+      if (!repeatOnB) throw new Error('B 上没有同步到周期任务')
+      serviceB.checkInTask(repeatOnB.id)
       const pushedByB = await managerB.syncNow()
       expect(pushedByB.kind).toBe('pushed')
       const pulledByA = await managerA.syncNow()
       expect(pulledByA.kind).toBe('pulled')
       expect(serviceA.listTasks()[0].status).toBe('done')
+      const repeatOnA = serviceA.listTasks().find((task) => task.title === '校园跑')
+      expect(repeatOnA).toMatchObject({
+        repeat_done: 2,
+        repeat_last_checkin_date: dayjs().format('YYYY-MM-DD'),
+        status: 'doing'
+      })
       expect(serviceA.getModelConfig().apiKey).toBe('device-a-secret-key')
       expect(serviceA.getSettingsView().remindersEnabled).toBe(true)
 

@@ -1,6 +1,7 @@
 import dayjs from 'dayjs'
 import { z } from 'zod'
 import { DUE_FORMAT } from './logic'
+import { inferRepeatTargetFromText, sanitizeRepeatTarget } from './repeat'
 import type { ParsedNotice } from './types'
 
 const dueAtSchema = z
@@ -26,7 +27,9 @@ export const parsedNoticeSchema = z.object({
   deliverables: z.array(z.string().trim().min(1).max(80)).max(12),
   subtasks: z.array(subtaskSchema).max(8),
   missing_fields: z.array(z.string().trim().min(1).max(60)).max(12),
-  notes: z.string().trim().max(500).nullable()
+  notes: z.string().trim().max(500).nullable(),
+  // 允许模型把“没有周期”误写成 0/1，归一化时会当作普通任务，避免整次解析失败。
+  repeat_target: z.number().int().min(0).max(999).nullable().default(null)
 })
 
 export interface ParseResponseSuccess {
@@ -97,6 +100,9 @@ export function normalizeParsedNotice(input: ParsedNotice): ParsedNotice {
     }))
     .filter((subtask) => subtask.title.length > 0)
 
+  const repeatTarget =
+    sanitizeRepeatTarget(input.repeat_target) ?? inferRepeatTargetFromText(input.title)
+
   return {
     ...input,
     title: input.title.trim(),
@@ -108,6 +114,7 @@ export function normalizeParsedNotice(input: ParsedNotice): ParsedNotice {
     deliverables: input.deliverables.map((item) => item.trim()).filter(Boolean),
     subtasks,
     missing_fields: [...new Set(input.missing_fields.map((item) => item.trim()).filter(Boolean))],
-    notes: input.notes?.trim() || null
+    notes: input.notes?.trim() || null,
+    repeat_target: repeatTarget
   }
 }

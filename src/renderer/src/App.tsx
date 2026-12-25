@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { localDateString } from '@shared/repeat'
 import type {
   AppInfo,
   Course,
@@ -39,6 +40,7 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [view, setView] = useState<View>({ name: 'dashboard' })
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  const pendingRepeatIds = useRef<Set<number>>(new Set())
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
     setToast({ id: Date.now(), text, tone })
@@ -64,6 +66,20 @@ export default function App() {
     }
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
+  }, [reload])
+
+  // 周期任务以本地日期判断“今天是否已打卡”；跨过零点后刷新一次，
+  // 避免窗口一直开着时按钮仍停留在昨天的已打卡状态。
+  useEffect(() => {
+    let lastDate = localDateString()
+    const timer = window.setInterval(() => {
+      const currentDate = localDateString()
+      if (currentDate !== lastDate) {
+        lastDate = currentDate
+        void reload().catch(() => {})
+      }
+    }, 30_000)
+    return () => window.clearInterval(timer)
   }, [reload])
 
   useEffect(() => {
@@ -182,8 +198,56 @@ export default function App() {
     [reload, showToast]
   )
 
+  const handleRepeatCheckIn = useCallback(
+    async (task: TaskWithSubtasks) => {
+      if (pendingRepeatIds.current.has(task.id)) return
+      pendingRepeatIds.current.add(task.id)
+      try {
+        const updated = await window.api.checkInTask(task.id)
+        await reload()
+        if (updated.status === 'done') {
+          showToast(
+            `第 ${updated.repeat_done}/${updated.repeat_target} 次打卡完成，周期任务已自动结束`
+          )
+        } else {
+          showToast(
+            `今日打卡完成（${updated.repeat_done}/${updated.repeat_target}），明天可再打一次`
+          )
+        }
+      } catch (error) {
+        showToast(friendlyError(error, '打卡失败'), 'error')
+      } finally {
+        pendingRepeatIds.current.delete(task.id)
+      }
+    },
+    [reload, showToast]
+  )
+
+  const handleRepeatUndo = useCallback(
+    async (task: TaskWithSubtasks) => {
+      if (pendingRepeatIds.current.has(task.id)) return
+      pendingRepeatIds.current.add(task.id)
+      try {
+        const updated = await window.api.undoTodayCheckIn(task.id)
+        await reload()
+        showToast(
+          updated.status === 'done' ? '已撤销今日打卡' : '已撤销今日打卡，任务重新打开'
+        )
+      } catch (error) {
+        showToast(friendlyError(error, '撤销打卡失败'), 'error')
+      } finally {
+        pendingRepeatIds.current.delete(task.id)
+      }
+    },
+    [reload, showToast]
+  )
+
   const handleToggleDone = useCallback(
     async (task: TaskWithSubtasks) => {
+      if (task.repeat_target !== null) {
+        await handleRepeatCheckIn(task)
+        return
+      }
       try {
         await window.api.setTaskStatus(task.id, task.status === 'done' ? 'todo' : 'done')
         await reload()
@@ -192,7 +256,7 @@ export default function App() {
         showToast(friendlyError(error, '更新任务状态失败'), 'error')
       }
     },
-    [reload, showToast]
+    [handleRepeatCheckIn, reload, showToast]
   )
 
   const handleToggleSubtask = useCallback(
@@ -354,6 +418,8 @@ export default function App() {
         onEdit={() => setView({ name: 'editor', id: currentTask.id })}
         onDelete={handleDelete}
         onToggleStatus={handleToggleDone}
+        onCheckInToday={handleRepeatCheckIn}
+        onUndoTodayCheckIn={handleRepeatUndo}
         onToggleSubtask={handleToggleSubtask}
       />
     )

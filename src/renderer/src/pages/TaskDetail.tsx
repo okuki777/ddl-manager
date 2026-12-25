@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
-import { ArrowLeft, Pencil, Trash2 } from 'lucide-react'
+import { ArrowLeft, Pencil, Repeat, Trash2 } from 'lucide-react'
 import {
   formatDueLabel,
   priorityLabels,
   remainingEstimateMinutes,
   subtaskProgress
 } from '@shared/logic'
+import {
+  formatRepeatProgress,
+  isCheckedInOn,
+  isRepeatTask,
+  localDateString,
+  sanitizeRepeatRemindTime
+} from '@shared/repeat'
 import type { Notice, TaskWithSubtasks } from '@shared/types'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { CourseChip, StatusBadge } from '../components/TaskBits'
@@ -17,6 +24,8 @@ interface TaskDetailProps {
   onEdit: () => void
   onDelete: (id: number) => Promise<boolean>
   onToggleStatus: (task: TaskWithSubtasks) => void
+  onCheckInToday: (task: TaskWithSubtasks) => void
+  onUndoTodayCheckIn: (task: TaskWithSubtasks) => void
   onToggleSubtask: (subtaskId: number, done: boolean) => void
 }
 
@@ -34,6 +43,8 @@ export function TaskDetail({
   onEdit,
   onDelete,
   onToggleStatus,
+  onCheckInToday,
+  onUndoTodayCheckIn,
   onToggleSubtask
 }: TaskDetailProps) {
   const [confirming, setConfirming] = useState(false)
@@ -58,6 +69,10 @@ export function TaskDetail({
   }, [task.notice_id])
 
   const done = task.status === 'done'
+  const repeat = isRepeatTask(task)
+  const repeatTarget = task.repeat_target ?? 0
+  const checkedToday = repeat && isCheckedInOn(task, localDateString())
+  const repeatRatio = repeatTarget > 0 ? Math.min(1, task.repeat_done / repeatTarget) : 0
   const progress = subtaskProgress(task.subtasks)
   const remainingMinutes = remainingEstimateMinutes(task.subtasks)
 
@@ -106,6 +121,63 @@ export function TaskDetail({
             <strong>{dayjs(task.updated_at).format('M月D日 HH:mm')}</strong>
           </div>
         </div>
+
+        {repeat ? (
+          <div className="detail-section repeat-detail">
+            <div className="section-head">
+              <h2>每日打卡</h2>
+              <span className="section-count">
+                {formatRepeatProgress(task.repeat_done, repeatTarget)}
+              </span>
+            </div>
+            <div className="repeat-meta-row">
+              <span className="chip">
+                <Repeat size={12} />
+                每天最多一次
+              </span>
+              <span className="chip">
+                {sanitizeRepeatRemindTime(task.repeat_remind_time)} 提醒
+              </span>
+              {task.repeat_last_checkin_date ? (
+                <span className="muted">
+                  最近打卡 {dayjs(task.repeat_last_checkin_date).format('M月D日')}
+                </span>
+              ) : null}
+            </div>
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${Math.round(repeatRatio * 100)}%` }}
+              />
+            </div>
+            <p className="muted">
+              {done
+                ? '已达到目标次数，周期任务自动结束。'
+                : checkedToday
+                  ? '今天已经打卡，明天可以再打一次。'
+                  : `每天最多打卡一次，点满 ${repeatTarget} 次后自动结束；每天 ${sanitizeRepeatRemindTime(task.repeat_remind_time)} 提醒你。`}
+            </p>
+            <div className="repeat-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onCheckInToday(task)}
+                disabled={done || checkedToday}
+              >
+                {done ? '已完成目标' : checkedToday ? '今日已打卡' : '今日打卡 +1'}
+              </button>
+              {checkedToday ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => onUndoTodayCheckIn(task)}
+                >
+                  撤销今日打卡
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {task.deliverables.length > 0 ? (
           <div className="detail-section">
@@ -197,13 +269,15 @@ export function TaskDetail({
             <Trash2 size={15} />
             删除
           </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => onToggleStatus(task)}
-          >
-            {done ? '恢复为待办' : '标记完成'}
-          </button>
+          {!repeat ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onToggleStatus(task)}
+            >
+              {done ? '恢复为待办' : '标记完成'}
+            </button>
+          ) : null}
           <button type="button" className="btn btn-primary" onClick={onEdit}>
             <Pencil size={15} />
             编辑任务

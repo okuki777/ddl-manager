@@ -15,6 +15,11 @@ const dueAtSchema = z
     message: '截止时间不是合法的日期时间'
   })
 
+const repeatCheckinDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, '打卡日期需要是 YYYY-MM-DD')
+  .refine((value) => dayjs(value).isValid(), '打卡日期不是合法日期')
+
 export const backupSchema = z.object({
   format: z.literal('ddl-manager-backup'),
   version: z.literal(1),
@@ -58,7 +63,14 @@ export const backupSchema = z.object({
           done: z.number().int().min(0).max(1),
           order_no: z.number().int().min(0)
         })
-      )
+      ),
+      repeat_target: z.number().int().min(2).max(999).nullable().optional(),
+      repeat_remind_time: z
+        .string()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/, '每日提醒时间需要是 HH:mm')
+        .nullable()
+        .optional(),
+      repeat_checkins: z.array(repeatCheckinDateSchema).optional()
     })
   ),
   settings: z.object({

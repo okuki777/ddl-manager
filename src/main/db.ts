@@ -3,6 +3,15 @@ import path from 'node:path'
 import Database from 'better-sqlite3'
 import dayjs from 'dayjs'
 import { DUE_FORMAT } from '../shared/logic'
+import {
+  DEFAULT_REPEAT_REMIND_TIME,
+  MAX_REPEAT_TARGET,
+  MIN_REPEAT_TARGET,
+  REPEAT_REMIND_TIME_RE,
+  inferRepeatTargetFromText,
+  sanitizeRepeatRemindTime,
+  sanitizeRepeatTarget
+} from '../shared/repeat'
 import type {
   BackupCourse,
   BackupData,
@@ -64,6 +73,10 @@ export interface DbService {
   updateTask(id: number, input: TaskInput): TaskWithSubtasks
   deleteTask(id: number): void
   setTaskStatus(id: number, status: TaskStatus): void
+  /** 周期任务：按本地日期完成一次打卡；同一天只能打一次，达到目标次数后自动完成。 */
+  checkInTask(id: number, date?: string): TaskWithSubtasks
+  /** 周期任务：撤销指定日期（默认为今天）的打卡。 */
+  undoCheckIn(id: number, date?: string): TaskWithSubtasks
   setSubtaskDone(id: number, done: boolean): void
   loadSampleData(): { ok: boolean; message?: string }
   getSetting(key: string, fallback: string): string
@@ -95,12 +108,19 @@ interface TaskRow {
   updated_at: string
   course_name: string | null
   course_color: string | null
+  repeat_target: number | null
+  repeat_remind_time: string | null
+  repeat_done: number
+  repeat_last_checkin_date: string | null
 }
 
 const TASK_SELECT = `
   SELECT t.id, t.course_id, t.notice_id, t.title, t.due_at, t.has_time,
          t.priority, t.status, t.deliverables, t.note, t.created_at, t.updated_at,
-         c.name AS course_name, c.color AS course_color
+         c.name AS course_name, c.color AS course_color,
+         t.repeat_target, t.repeat_remind_time,
+         (SELECT COUNT(*) FROM task_checkins ck WHERE ck.task_id = t.id) AS repeat_done,
+         (SELECT MAX(ck.checkin_date) FROM task_checkins ck WHERE ck.task_id = t.id) AS repeat_last_checkin_date
   FROM tasks t
   LEFT JOIN courses c ON c.id = t.course_id
 `
@@ -130,6 +150,29 @@ function normalizePriority(value: unknown): Priority {
 
 function normalizeStatus(value: unknown): TaskStatus {
   return value === 'todo' || value === 'doing' || value === 'done' ? value : 'todo'
+}
+
+function normalizeRepeatTargetInput(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null
+  const target = Number(value)
+  if (!Number.isInteger(target) || target < MIN_REPEAT_TARGET || target > MAX_REPEAT_TARGET) {
+    throw new Error(`周期任务的目标次数需要在 ${MIN_REPEAT_TARGET}~${MAX_REPEAT_TARGET} 之间`)
+  }
+  return target
+}
+
+function repeatStatusFromCount(count: number, target: number | null): TaskStatus {
+  if (target !== null && count >= target) return 'done'
+  return count > 0 ? 'doing' : 'todo'
+}
+
+function normalizeRepeatRemindTimeInput(value: unknown): string {
+  if (value === null || value === undefined || value === '') {
+    return DEFAULT_REPEAT_REMIND_TIME
+  }
+  const time = String(value).trim()
+  if (!REPEAT_REMIND_TIME_RE.test(time)) throw new Error('每日提醒时间格式需要是 HH:mm')
+  return time
 }
 
 function parseDeliverables(raw: string): string[] {
@@ -222,6 +265,7 @@ function migrate(db: AppDatabase): void {
   }
 
   ensureReminderLogTable(db)
+  ensureRepeatTaskSchema(db)
 }
 
 function ensureReminderLogTable(db: AppDatabase): void {
@@ -238,6 +282,57 @@ function ensureReminderLogTable(db: AppDatabase): void {
       CREATE INDEX IF NOT EXISTS idx_reminder_log_task ON reminder_log(task_id);
     `)
     db.pragma('user_version = 2')
+  })
+  apply()
+}
+
+function ensureRepeatTaskSchema(db: AppDatabase): void {
+  const version = db.pragma('user_version', { simple: true }) as number
+  if (version >= 3) return
+  const apply = db.transaction(() => {
+    const columns = db.prepare(`PRAGMA table_info(tasks)`).all() as { name: string }[]
+    const columnNames = new Set(columns.map((column) => column.name))
+    if (!columnNames.has('repeat_target')) {
+      db.exec(`ALTER TABLE tasks ADD COLUMN repeat_target INTEGER`)
+    }
+    if (!columnNames.has('repeat_remind_time')) {
+      db.exec(`ALTER TABLE tasks ADD COLUMN repeat_remind_time TEXT`)
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS task_checkins (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        checkin_date TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(task_id, checkin_date)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_task_checkins_task ON task_checkins(task_id);
+    `)
+
+    // 一次性兼容旧数据：把“1月14日前完成15次校园跑”这类旧任务转成周期打卡任务。
+    // 已完结且截止日期已过的旧任务保持原样，避免把历史任务重新打开。
+    const candidates = db
+      .prepare(
+        `SELECT id, title, status, due_at FROM tasks
+         WHERE repeat_target IS NULL AND due_at IS NOT NULL`
+      )
+      .all() as { id: number; title: string; status: TaskStatus; due_at: string }[]
+    const update = db.prepare(
+      `UPDATE tasks
+       SET repeat_target = ?, repeat_remind_time = ?, status = 'todo', updated_at = ?
+       WHERE id = ?`
+    )
+    const now = dayjs()
+    for (const candidate of candidates) {
+      const due = dayjs(candidate.due_at)
+      if (!due.isValid()) continue
+      if (candidate.status === 'done' && due.isBefore(now)) continue
+      const target = inferRepeatTargetFromText(candidate.title)
+      if (!target) continue
+      update.run(target, DEFAULT_REPEAT_REMIND_TIME, nowText(), candidate.id)
+    }
+    db.pragma('user_version = 3')
   })
   apply()
 }
@@ -365,13 +460,15 @@ export function createDbService(db: AppDatabase): DbService {
 
   const insertTaskStmt = db.prepare(
     `INSERT INTO tasks
-       (course_id, notice_id, title, due_at, has_time, priority, status, deliverables, note, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (course_id, notice_id, title, due_at, has_time, priority, status, deliverables, note,
+        repeat_target, repeat_remind_time, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   const updateTaskStmt = db.prepare(
     `UPDATE tasks SET
        course_id = ?, notice_id = ?, title = ?, due_at = ?, has_time = ?,
-       priority = ?, status = ?, deliverables = ?, note = ?, updated_at = ?
+       priority = ?, status = ?, deliverables = ?, note = ?,
+       repeat_target = ?, repeat_remind_time = ?, updated_at = ?
      WHERE id = ?`
   )
   const deleteTaskStmt = db.prepare(`DELETE FROM tasks WHERE id = ?`)
@@ -380,6 +477,27 @@ export function createDbService(db: AppDatabase): DbService {
   )
   const touchTaskStmt = db.prepare(`UPDATE tasks SET updated_at = ? WHERE id = ?`)
   const countTasksStmt = db.prepare(`SELECT COUNT(*) AS count FROM tasks`)
+
+  const listCheckinDatesStmt = db.prepare(
+    `SELECT task_id, checkin_date FROM task_checkins ORDER BY task_id ASC, checkin_date ASC`
+  )
+  const getCheckinCountStmt = db.prepare(
+    `SELECT COUNT(*) AS count FROM task_checkins WHERE task_id = ?`
+  )
+  const hasCheckinStmt = db.prepare(
+    `SELECT 1 FROM task_checkins WHERE task_id = ? AND checkin_date = ?`
+  )
+  const insertCheckinStmt = db.prepare(
+    `INSERT INTO task_checkins (task_id, checkin_date, created_at) VALUES (?, ?, ?)`
+  )
+  const deleteCheckinStmt = db.prepare(
+    `DELETE FROM task_checkins WHERE task_id = ? AND checkin_date = ?`
+  )
+  const deleteCheckinsByTaskStmt = db.prepare(`DELETE FROM task_checkins WHERE task_id = ?`)
+  const deleteAllCheckinsStmt = db.prepare(`DELETE FROM task_checkins`)
+  const getRepeatTaskStmt = db.prepare(
+    `SELECT id, repeat_target, status FROM tasks WHERE id = ?`
+  )
 
   const getSettingStmt = db.prepare(`SELECT value FROM settings WHERE key = ?`)
   const setSettingStmt = db.prepare(
@@ -485,6 +603,8 @@ export function createDbService(db: AppDatabase): DbService {
     hasTime: number
     deliverables: string[]
     subtasks: SubtaskInput[]
+    repeatTarget: number | null
+    repeatRemindTime: string | null
   } {
     const title = typeof input.title === 'string' ? input.title.trim() : ''
     if (!title) throw new Error('任务标题不能为空')
@@ -498,6 +618,10 @@ export function createDbService(db: AppDatabase): DbService {
       hasTime = input.hasTime ? 1 : 0
     }
 
+    const repeatTarget = normalizeRepeatTargetInput(input.repeatTarget)
+    const repeatRemindTime =
+      repeatTarget === null ? null : normalizeRepeatRemindTimeInput(input.repeatRemindTime)
+
     const deliverables = normalizeDeliverables(input.deliverables)
     const subtasks = (Array.isArray(input.subtasks) ? input.subtasks : [])
       .map((subtask) => ({
@@ -507,7 +631,7 @@ export function createDbService(db: AppDatabase): DbService {
       }))
       .filter((subtask) => subtask.title.length > 0)
 
-    return { title, dueAt, hasTime, deliverables, subtasks }
+    return { title, dueAt, hasTime, deliverables, subtasks, repeatTarget, repeatRemindTime }
   }
 
   function insertSubtasks(taskId: number, subtasks: SubtaskInput[]): void {
@@ -526,6 +650,8 @@ export function createDbService(db: AppDatabase): DbService {
     const normalized = validateTaskInput(input)
     const courseId = resolveCourseId(input.courseName)
     const now = nowText()
+    const status =
+      normalized.repeatTarget !== null ? 'todo' : normalizeStatus(input.status)
     const result = insertTaskStmt.run(
       courseId,
       input.noticeId ?? null,
@@ -533,9 +659,11 @@ export function createDbService(db: AppDatabase): DbService {
       normalized.dueAt,
       normalized.hasTime,
       normalizePriority(input.priority),
-      normalizeStatus(input.status),
+      status,
       JSON.stringify(normalized.deliverables),
       input.note?.trim() || null,
+      normalized.repeatTarget,
+      normalized.repeatRemindTime,
       now,
       now
     )
@@ -556,6 +684,20 @@ export function createDbService(db: AppDatabase): DbService {
     if (!existing) throw new Error('任务不存在')
     const normalized = validateTaskInput(input)
     const courseId = resolveCourseId(input.courseName)
+
+    // 关闭周期模式时清空打卡历史，之后再打开会从 0 开始，避免隐藏的旧打卡突然生效。
+    if (normalized.repeatTarget === null && existing.repeat_target !== null) {
+      deleteCheckinsByTaskStmt.run(id)
+    }
+
+    const repeatCount = normalized.repeatTarget !== null
+      ? (getCheckinCountStmt.get(id) as { count: number }).count
+      : 0
+    const status =
+      normalized.repeatTarget !== null
+        ? repeatStatusFromCount(repeatCount, normalized.repeatTarget)
+        : normalizeStatus(input.status)
+
     updateTaskStmt.run(
       courseId,
       input.noticeId ?? existing.notice_id,
@@ -563,15 +705,17 @@ export function createDbService(db: AppDatabase): DbService {
       normalized.dueAt,
       normalized.hasTime,
       normalizePriority(input.priority),
-      normalizeStatus(input.status),
+      status,
       JSON.stringify(normalized.deliverables),
       input.note?.trim() || null,
+      normalized.repeatTarget,
+      normalized.repeatRemindTime,
       nowText(),
       id
     )
     deleteSubtasksByTaskStmt.run(id)
     insertSubtasks(id, normalized.subtasks)
-    if (normalizeStatus(input.status) === 'done') deleteRemindersByTaskStmt.run(id)
+    if (status === 'done') deleteRemindersByTaskStmt.run(id)
   })
 
   function updateTask(id: number, input: TaskInput): TaskWithSubtasks {
@@ -587,10 +731,65 @@ export function createDbService(db: AppDatabase): DbService {
   }
 
   function setTaskStatus(id: number, status: TaskStatus): void {
+    const task = getRepeatTaskStmt.get(id) as
+      | { id: number; repeat_target: number | null; status: TaskStatus }
+      | undefined
+    if (!task) throw new Error('任务不存在')
+    if (task.repeat_target !== null) {
+      throw new Error('周期任务不能直接修改状态，请使用“今日打卡”或“撤销今日打卡”。')
+    }
     const normalized = normalizeStatus(status)
-    const result = setTaskStatusStmt.run(normalized, nowText(), id)
-    if (result.changes === 0) throw new Error('任务不存在')
+    setTaskStatusStmt.run(normalized, nowText(), id)
     if (normalized === 'done') deleteRemindersByTaskStmt.run(id)
+  }
+
+  function resolveCheckinDate(date?: string): string {
+    const parsed = date === undefined ? dayjs() : dayjs(date)
+    if (!parsed.isValid()) throw new Error('打卡日期格式不正确')
+    return parsed.format('YYYY-MM-DD')
+  }
+
+  const checkInTaskTx = db.transaction((id: number, date: string): void => {
+    const task = getRepeatTaskStmt.get(id) as
+      | { id: number; repeat_target: number | null; status: TaskStatus }
+      | undefined
+    if (!task) throw new Error('任务不存在')
+    if (task.repeat_target === null) throw new Error('这个任务不是周期打卡任务')
+    if (task.status === 'done') throw new Error('这个周期任务已经完成')
+    const count = (getCheckinCountStmt.get(id) as { count: number }).count
+    if (count >= task.repeat_target) throw new Error('这个周期任务已经完成')
+    if (hasCheckinStmt.get(id, date)) throw new Error('今天已经打卡过了，明天再来。')
+    insertCheckinStmt.run(id, date, nowText())
+    const nextCount = count + 1
+    const nextStatus: TaskStatus = nextCount >= task.repeat_target ? 'done' : 'doing'
+    setTaskStatusStmt.run(nextStatus, nowText(), id)
+    if (nextStatus === 'done') deleteRemindersByTaskStmt.run(id)
+  })
+
+  function checkInTask(id: number, date?: string): TaskWithSubtasks {
+    checkInTaskTx(id, resolveCheckinDate(date))
+    const task = getTask(id)
+    if (!task) throw new Error('任务不存在')
+    return task
+  }
+
+  const undoCheckInTx = db.transaction((id: number, date: string): void => {
+    const task = getRepeatTaskStmt.get(id) as
+      | { id: number; repeat_target: number | null; status: TaskStatus }
+      | undefined
+    if (!task) throw new Error('任务不存在')
+    if (task.repeat_target === null) throw new Error('这个任务不是周期打卡任务')
+    if (!hasCheckinStmt.get(id, date)) throw new Error('今天还没有打卡')
+    deleteCheckinStmt.run(id, date)
+    const count = (getCheckinCountStmt.get(id) as { count: number }).count
+    setTaskStatusStmt.run(repeatStatusFromCount(count, task.repeat_target), nowText(), id)
+  })
+
+  function undoCheckIn(id: number, date?: string): TaskWithSubtasks {
+    undoCheckInTx(id, resolveCheckinDate(date))
+    const task = getTask(id)
+    if (!task) throw new Error('任务不存在')
+    return task
   }
 
   function setSubtaskDone(id: number, done: boolean): void {
@@ -742,6 +941,14 @@ export function createDbService(db: AppDatabase): DbService {
       subtaskGroups.set(subtask.task_id, list)
     }
 
+    const checkinRows = listCheckinDatesStmt.all() as { task_id: number; checkin_date: string }[]
+    const checkinGroups = new Map<number, string[]>()
+    for (const checkin of checkinRows) {
+      const list = checkinGroups.get(checkin.task_id) ?? []
+      list.push(checkin.checkin_date)
+      checkinGroups.set(checkin.task_id, list)
+    }
+
     const tasks: BackupTask[] = taskRows.map((row) => ({
       title: row.title,
       courseName: row.course_name,
@@ -759,7 +966,10 @@ export function createDbService(db: AppDatabase): DbService {
         est_minutes: item.est_minutes,
         done: item.done,
         order_no: item.order_no
-      }))
+      })),
+      repeat_target: row.repeat_target,
+      repeat_remind_time: row.repeat_remind_time,
+      repeat_checkins: checkinGroups.get(row.id) ?? []
     }))
 
     const settings = getSettingsView()
@@ -789,6 +999,7 @@ export function createDbService(db: AppDatabase): DbService {
       )
 
       deleteReminderLogStmt.run()
+      deleteAllCheckinsStmt.run()
       deleteSubtasksStmt.run()
       deleteTasksStmt.run()
       deleteNoticesStmt.run()
@@ -852,6 +1063,20 @@ export function createDbService(db: AppDatabase): DbService {
           task.noticeIndex !== null && task.noticeIndex < noticeIds.length
             ? noticeIds[task.noticeIndex]
             : null
+        const repeatTarget = sanitizeRepeatTarget(task.repeat_target)
+        const repeatCheckins =
+          repeatTarget === null
+            ? []
+            : [...new Set(
+                (Array.isArray(task.repeat_checkins) ? task.repeat_checkins : [])
+                  .map((date) => (typeof date === 'string' ? dayjs(date) : dayjs(NaN)))
+                  .filter((date) => date.isValid())
+                  .map((date) => date.format('YYYY-MM-DD'))
+              )].sort()
+        const status =
+          repeatTarget === null
+            ? normalizeStatus(task.status)
+            : repeatStatusFromCount(repeatCheckins.length, repeatTarget)
         const result = insertTaskStmt.run(
           courseId,
           noticeId,
@@ -859,9 +1084,11 @@ export function createDbService(db: AppDatabase): DbService {
           task.due_at,
           task.has_time,
           normalizePriority(task.priority),
-          normalizeStatus(task.status),
+          status,
           JSON.stringify(normalizeDeliverables(task.deliverables)),
           task.note,
+          repeatTarget,
+          repeatTarget === null ? null : sanitizeRepeatRemindTime(task.repeat_remind_time),
           task.created_at,
           task.updated_at
         )
@@ -875,6 +1102,9 @@ export function createDbService(db: AppDatabase): DbService {
             subtask.order_no ?? index
           )
         })
+        for (const checkinDate of repeatCheckins) {
+          insertCheckinStmt.run(taskId, checkinDate, `${checkinDate}T00:00:00`)
+        }
         taskCount += 1
       }
 
@@ -890,6 +1120,7 @@ export function createDbService(db: AppDatabase): DbService {
   function clearAllData(): void {
     const clear = db.transaction(() => {
       deleteReminderLogStmt.run()
+      deleteAllCheckinsStmt.run()
       deleteSubtasksStmt.run()
       deleteTasksStmt.run()
       deleteNoticesStmt.run()
@@ -907,6 +1138,8 @@ export function createDbService(db: AppDatabase): DbService {
     updateTask,
     deleteTask,
     setTaskStatus,
+    checkInTask,
+    undoCheckIn,
     setSubtaskDone,
     loadSampleData,
     getSetting,

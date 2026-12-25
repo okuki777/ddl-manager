@@ -71,6 +71,11 @@ button {
   box-shadow: 0 6px 16px rgba(63, 84, 255, 0.35);
 }
 
+.toast.is-repeat .toast-icon {
+  background: linear-gradient(135deg, #2f9f79, #2cc2d8);
+  box-shadow: 0 6px 16px rgba(34, 150, 120, 0.3);
+}
+
 .toast-content {
   min-width: 0;
   flex: 1;

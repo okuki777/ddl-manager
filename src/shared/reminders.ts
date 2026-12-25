@@ -1,4 +1,6 @@
-import type { DeadlineReminder, TaskWithSubtasks } from './types'
+import dayjs from 'dayjs'
+import { isRepeatReminderDue, isRepeatTask, sanitizeRepeatRemindTime } from './repeat'
+import type { DeadlineReminder, RepeatReminder, TaskWithSubtasks } from './types'
 
 /** 超过截止时间这么久之后不再补发提醒，避免刚开启功能时被很久以前的任务刷屏。 */
 export const REMINDER_OVERDUE_GRACE_MS = 24 * 60 * 60 * 1000
@@ -24,6 +26,8 @@ export function getReminderCandidates(
 
   for (const task of tasks) {
     if (task.status === 'done' || !task.due_at) continue
+    // 周期任务使用每日提醒，不再重复弹出普通的截止提醒。
+    if (isRepeatTask(task)) continue
     const dueMs = new Date(task.due_at).getTime()
     if (!Number.isFinite(dueMs)) continue
     if (nowMs < dueMs - leadMs) continue
@@ -31,6 +35,7 @@ export function getReminderCandidates(
 
     const minutesLeft = Math.round((dueMs - nowMs) / 60_000)
     result.push({
+      kind: 'deadline',
       key: `${task.id}:${task.due_at}`,
       taskId: task.id,
       title: task.title,
@@ -42,6 +47,45 @@ export function getReminderCandidates(
   }
 
   return result.sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime())
+}
+
+/**
+ * 周期任务每天在 repeat_remind_time 之后提醒一次。
+ * 已经打卡、已经完成、或者当天已提醒过的由调用方去除；
+ * 即使过了截止日期，只要还没打满目标次数，仍会继续每天提醒。
+ */
+export function getRepeatReminderCandidates(
+  tasks: TaskWithSubtasks[],
+  now: Date
+): RepeatReminder[] {
+  const current = dayjs(now)
+  const date = current.format('YYYY-MM-DD')
+  const result: RepeatReminder[] = []
+  for (const task of tasks) {
+    if (!isRepeatReminderDue(task, now)) continue
+    const target = task.repeat_target
+    if (target === null) continue
+    const dueMs = task.due_at ? new Date(task.due_at).getTime() : NaN
+    result.push({
+      kind: 'repeat',
+      key: `repeat:${task.id}:${date}`,
+      taskId: task.id,
+      title: task.title,
+      courseName: task.course_name,
+      dueAt: task.due_at,
+      overdue: Number.isFinite(dueMs) && now.getTime() > dueMs,
+      repeatDone: task.repeat_done,
+      repeatTarget: target,
+      reminderTime: sanitizeRepeatRemindTime(task.repeat_remind_time),
+      date
+    })
+  }
+  return result.sort(
+    (a, b) =>
+      a.reminderTime.localeCompare(b.reminderTime) ||
+      (a.dueAt ?? '').localeCompare(b.dueAt ?? '') ||
+      a.taskId - b.taskId
+  )
 }
 
 /** 把剩余分钟数格式化成“2 小时 15 分钟”这样的中文文案。 */

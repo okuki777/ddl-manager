@@ -192,25 +192,37 @@ function canonicalBackup(data: BackupData): unknown {
   }))
 
   const normalizedTasks = data.tasks
-    .map((task) => ({
-      title: task.title,
-      courseName: task.courseName,
-      due_at: task.due_at,
-      has_time: task.has_time,
-      priority: task.priority,
-      status: task.status,
-      deliverables: task.deliverables,
-      note: task.note,
-      created_at: task.created_at,
-      updated_at: task.updated_at,
-      noticeIndex: task.noticeIndex,
-      subtasks: task.subtasks.map((subtask) => ({
-        title: subtask.title,
-        est_minutes: subtask.est_minutes,
-        done: subtask.done,
-        order_no: subtask.order_no
-      }))
-    }))
+    .map((task) => {
+      const base = {
+        title: task.title,
+        courseName: task.courseName,
+        due_at: task.due_at,
+        has_time: task.has_time,
+        priority: task.priority,
+        status: task.status,
+        deliverables: task.deliverables,
+        note: task.note,
+        created_at: task.created_at,
+        updated_at: task.updated_at,
+        noticeIndex: task.noticeIndex,
+        subtasks: task.subtasks.map((subtask) => ({
+          title: subtask.title,
+          est_minutes: subtask.est_minutes,
+          done: subtask.done,
+          order_no: subtask.order_no
+        }))
+      }
+      if (task.repeat_target === null || task.repeat_target === undefined) {
+        // 普通任务不加入周期字段，保持升级前后云同步哈希兼容。
+        return base
+      }
+      return {
+        ...base,
+        repeat_target: task.repeat_target,
+        repeat_remind_time: task.repeat_remind_time ?? null,
+        repeat_checkins: [...(task.repeat_checkins ?? [])].sort()
+      }
+    })
     .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)))
 
   return {

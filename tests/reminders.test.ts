@@ -24,6 +24,10 @@ function makeTask(
     updated_at: '',
     course_name: courseName,
     course_color: null,
+    repeat_target: null,
+    repeat_remind_time: null,
+    repeat_done: 0,
+    repeat_last_checkin_date: null,
     subtasks: []
   }
 }
@@ -82,6 +86,7 @@ describe('提醒文案', () => {
 
   it('区分即将截止和已逾期', () => {
     const base = {
+      kind: 'deadline' as const,
       key: '1:x',
       taskId: 1,
       title: '任务',

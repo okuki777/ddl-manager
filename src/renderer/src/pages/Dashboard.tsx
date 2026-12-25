@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   ChevronRight,
   Inbox,
-  Plus
+  Plus,
+  Repeat
 } from 'lucide-react'
 import { detectConflicts } from '@shared/conflicts'
 import { isOpen, sortTasks, summarize } from '@shared/logic'
+import { isCheckedInOn, isRepeatTask, localDateString } from '@shared/repeat'
 import type { Course, TaskWithSubtasks } from '@shared/types'
 import { ConflictList } from '../components/ConflictList'
 import { EmptyState } from '../components/EmptyState'
@@ -58,7 +60,11 @@ export function Dashboard({
 
   const summary = summarize(tasks)
   const conflicts = detectConflicts(tasks, dailyMinutes, now)
-  const openTasks = sortTasks(tasks.filter(isOpen))
+  const today = localDateString()
+  const repeatTasks = sortTasks(tasks.filter((task) => isOpen(task) && isRepeatTask(task))).sort(
+    (a, b) => Number(isCheckedInOn(a, today)) - Number(isCheckedInOn(b, today))
+  )
+  const openTasks = sortTasks(tasks.filter((task) => isOpen(task) && !isRepeatTask(task)))
   const courseStats = courses
     .map((course) => {
       const courseTasks = tasks.filter((task) => task.course_id === course.id)
@@ -164,6 +170,30 @@ export function Dashboard({
         </section>
       ) : null}
 
+      {repeatTasks.length > 0 ? (
+        <section className="card card-pad daily-checkin-card">
+          <div className="section-head">
+            <div>
+              <h2>
+                <Repeat size={16} className="heading-icon" />
+                每日打卡
+              </h2>
+              <p className="section-sub">每天最多完成一次，达到目标次数后自动结束</p>
+            </div>
+          </div>
+          <div className="task-list">
+            {repeatTasks.map((task) => (
+              <TaskRow
+                key={task.id}
+                task={task}
+                onOpen={onOpenTask}
+                onToggleDone={onToggleDone}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {tasks.length === 0 ? (
         <div className="onboarding card">
           <div className="onboarding-art">
@@ -200,8 +230,12 @@ export function Dashboard({
             {openTasks.length === 0 ? (
               <EmptyState
                 icon={<CheckCircle2 size={24} />}
-                title="待办都清空了"
-                description="今天的任务都完成了。可以新建一个任务，或者休息一下。"
+                title={repeatTasks.length > 0 ? '常规待办都清空了' : '待办都清空了'}
+                description={
+                  repeatTasks.length > 0
+                    ? '每天的打卡任务在上方的「每日打卡」里，完成后会自动结束；也可以新建一个任务。'
+                    : '今天的任务都完成了。可以新建一个任务，或者休息一下。'
+                }
               />
             ) : (
               <div className="task-list">

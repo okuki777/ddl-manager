@@ -35,6 +35,14 @@ export interface Task {
   updated_at: string
   course_name: string | null
   course_color: string | null
+  /** 周期任务的目标打卡次数；null 表示普通截止任务。 */
+  repeat_target: number | null
+  /** 每天提醒的时间（HH:mm）；非周期任务为 null。 */
+  repeat_remind_time: string | null
+  /** 已完成的周期打卡次数。 */
+  repeat_done: number
+  /** 最近一次打卡的本地日期（YYYY-MM-DD）。 */
+  repeat_last_checkin_date: string | null
 }
 
 export interface TaskWithSubtasks extends Task {
@@ -68,6 +76,10 @@ export interface TaskInput {
   deliverables: string[]
   subtasks: SubtaskInput[]
   noticeId?: number | null
+  /** 设置后成为周期打卡任务；每天最多打卡一次，达到次数自动完成。 */
+  repeatTarget?: number | null
+  /** 每日提醒时间（HH:mm）；未设置时默认 20:00。 */
+  repeatRemindTime?: string | null
 }
 
 export interface ParsedNotice {
@@ -81,6 +93,8 @@ export interface ParsedNotice {
   subtasks: { title: string; est_minutes: number }[]
   missing_fields: string[]
   notes: string | null
+  /** 例如“完成15次校园跑”识别出的目标次数；普通任务为 null。 */
+  repeat_target: number | null
 }
 
 export interface ParseNoticeResult {
@@ -120,6 +134,7 @@ export interface SettingsInput {
 }
 
 export interface DeadlineReminder {
+  kind: 'deadline'
   key: string
   taskId: number
   title: string
@@ -129,6 +144,23 @@ export interface DeadlineReminder {
   overdue: boolean
 }
 
+/** 周期任务的每日打卡提醒。 */
+export interface RepeatReminder {
+  kind: 'repeat'
+  key: string
+  taskId: number
+  title: string
+  courseName: string | null
+  dueAt: string | null
+  overdue: boolean
+  repeatDone: number
+  repeatTarget: number
+  reminderTime: string
+  date: string
+}
+
+export type ReminderItem = DeadlineReminder | RepeatReminder
+
 export interface ReminderTestResult {
   ok: boolean
   supported: boolean
@@ -136,7 +168,7 @@ export interface ReminderTestResult {
 
 /** 传给独立悬浮提醒窗口的数据。 */
 export interface ReminderToastPayload {
-  reminder: DeadlineReminder
+  reminder: ReminderItem
   pendingCount: number
   durationMs: number
 }
@@ -182,6 +214,10 @@ export interface BackupTask {
   updated_at: string
   noticeIndex: number | null
   subtasks: BackupSubtask[]
+  /** v0.7 新增；旧备份没有这些字段时按普通任务处理。 */
+  repeat_target?: number | null
+  repeat_remind_time?: string | null
+  repeat_checkins?: string[]
 }
 
 export interface BackupSettings {

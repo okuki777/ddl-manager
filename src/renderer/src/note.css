@@ -247,6 +247,25 @@ button {
   background: rgba(255, 255, 255, 0.55);
 }
 
+.note-check.is-checked-today {
+  border-color: #3a9b62;
+  color: #2f7c51;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.note-repeat {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(102, 98, 246, 0.13);
+  color: #5e5bd0;
+  white-space: nowrap;
+}
+
+.note-repeat.is-checked-today {
+  background: rgba(58, 155, 98, 0.14);
+  color: #2f7c51;
+}
+
 .note-task-main {
   min-width: 0;
   flex: 1;

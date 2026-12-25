@@ -1,6 +1,12 @@
 import type { CSSProperties } from 'react'
-import { CheckCircle2, ChevronRight, Circle, Clock } from 'lucide-react'
+import { CheckCircle2, ChevronRight, Circle, Clock, Repeat } from 'lucide-react'
 import { formatDueLabel, isOverdue, priorityLabels, statusLabels } from '@shared/logic'
+import {
+  formatRepeatProgress,
+  isCheckedInOn,
+  isRepeatTask,
+  localDateString
+} from '@shared/repeat'
 import type { Task, TaskWithSubtasks } from '@shared/types'
 
 export function CourseChip({
@@ -50,11 +56,29 @@ interface TaskRowProps {
 
 export function TaskRow({ task, onOpen, onToggleDone }: TaskRowProps) {
   const done = task.status === 'done'
+  const repeat = isRepeatTask(task)
+  const checkedToday = repeat && isCheckedInOn(task, localDateString())
   const doneSubtasks = task.subtasks.filter((subtask) => subtask.done).length
+  const repeatLabel =
+    task.repeat_target !== null
+      ? `今日打卡（${formatRepeatProgress(task.repeat_done, task.repeat_target)}）`
+      : ''
+  const checkLabel = repeat
+    ? done
+      ? '周期任务已完成'
+      : checkedToday
+        ? '今日已打卡'
+        : repeatLabel
+    : done
+      ? '标记为未完成'
+      : '标记为完成'
+  const checkDisabled = repeat && (done || checkedToday)
 
   return (
     <div
-      className={`task-row ${done ? 'is-done' : ''}`}
+      className={`task-row ${done ? 'is-done' : ''} ${
+        checkedToday && !done ? 'is-checked-today' : ''
+      }`}
       role="button"
       tabIndex={0}
       onClick={() => onOpen(task.id)}
@@ -68,13 +92,15 @@ export function TaskRow({ task, onOpen, onToggleDone }: TaskRowProps) {
       <button
         type="button"
         className="task-check"
-        aria-label={done ? '标记为未完成' : '标记为完成'}
+        aria-label={checkLabel}
+        title={repeat ? checkLabel : undefined}
+        disabled={checkDisabled}
         onClick={(event) => {
           event.stopPropagation()
           onToggleDone(task)
         }}
       >
-        {done ? <CheckCircle2 size={20} /> : <Circle size={20} />}
+        {done || checkedToday ? <CheckCircle2 size={20} /> : <Circle size={20} />}
       </button>
 
       <div className="task-main">
@@ -83,6 +109,16 @@ export function TaskRow({ task, onOpen, onToggleDone }: TaskRowProps) {
           <CourseChip name={task.course_name} color={task.course_color} />
           <DueLabel task={task} />
           {task.priority === 'high' && !done ? <PriorityChip priority="high" /> : null}
+          {repeat && task.repeat_target !== null ? (
+            <span
+              className={`task-repeat-progress ${checkedToday ? 'is-checked-today' : ''}`}
+              title={checkedToday ? '今天已经打卡，明天可以再打一次' : '每天最多打卡一次'}
+            >
+              <Repeat size={12} />
+              {formatRepeatProgress(task.repeat_done, task.repeat_target)}
+              {checkedToday ? ' · 今日已打卡' : ' · 今日未打卡'}
+            </span>
+          ) : null}
           {task.subtasks.length > 0 ? (
             <span className="task-sub-progress">
               {doneSubtasks}/{task.subtasks.length} 步

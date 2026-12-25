@@ -1,11 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import path from 'node:path'
 import { REMINDER_TOAST_DURATION_MS } from '../shared/reminders'
-import type {
-  DeadlineReminder,
-  ReminderToastPayload,
-  ToastAction
-} from '../shared/types'
+import type { ReminderItem, ReminderToastPayload, ToastAction } from '../shared/types'
 
 const TOAST_WIDTH = 408
 const TOAST_HEIGHT = 118
@@ -23,8 +19,8 @@ const TOAST_MARGIN = 12
 export class ToastManager {
   private window: BrowserWindow | null = null
   private loaded = false
-  private queue: DeadlineReminder[] = []
-  private current: DeadlineReminder | null = null
+  private queue: ReminderItem[] = []
+  private current: ReminderItem | null = null
   private hideTimer: NodeJS.Timeout | null = null
 
   constructor(private readonly onOpenMain: () => void) {
@@ -34,7 +30,7 @@ export class ToastManager {
   }
 
   /** 把一批提醒加入悬浮窗队列；返回是否成功创建/保留了悬浮窗。 */
-  enqueue(reminders: DeadlineReminder[]): boolean {
+  enqueue(reminders: ReminderItem[]): boolean {
     if (reminders.length === 0) return false
     try {
       this.ensureWindow()

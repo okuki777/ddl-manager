@@ -1,6 +1,6 @@
 import dayjs from 'dayjs'
-import { getReminderCandidates } from '../shared/reminders'
-import type { DeadlineReminder, ReminderTestResult } from '../shared/types'
+import { getReminderCandidates, getRepeatReminderCandidates } from '../shared/reminders'
+import type { DeadlineReminder, ReminderItem, ReminderTestResult } from '../shared/types'
 import type { DbService } from './db'
 
 const CHECK_INTERVAL_MS = 30_000
@@ -20,7 +20,7 @@ export class ReminderManager {
 
   constructor(
     private readonly service: DbService,
-    private readonly showReminders: (reminders: DeadlineReminder[]) => boolean
+    private readonly showReminders: (reminders: ReminderItem[]) => boolean
   ) {}
 
   start(): void {
@@ -41,29 +41,32 @@ export class ReminderManager {
   }
 
   /** 立即检查一次，返回本次发出的提醒（便于测试和日志）。 */
-  checkNow(): DeadlineReminder[] {
+  checkNow(): ReminderItem[] {
     const settings = this.service.getSettingsView()
     if (!settings.remindersEnabled) return []
 
-    const due = getReminderCandidates(
-      this.service.listTasks(),
-      new Date(),
-      settings.reminderLeadMinutes
-    ).filter((reminder) => !this.service.hasReminderFired(reminder.key))
+    const now = new Date()
+    const tasks = this.service.listTasks()
+    const due = getReminderCandidates(tasks, now, settings.reminderLeadMinutes)
+    const repeat = getRepeatReminderCandidates(tasks, now)
+    const pending = [...due, ...repeat].filter(
+      (reminder) => !this.service.hasReminderFired(reminder.key)
+    )
 
-    if (due.length === 0) return []
+    if (pending.length === 0) return []
 
-    for (const reminder of due) {
+    for (const reminder of pending) {
       this.service.logReminder(reminder.key, reminder.taskId)
     }
-    this.showReminders(due)
-    return due
+    this.showReminders(pending)
+    return pending
   }
 
   /** 发送一条测试提醒：走与真实提醒完全相同的右下角悬浮窗。 */
   test(): ReminderTestResult {
     const sample: DeadlineReminder[] = [
       {
+        kind: 'deadline',
         key: `test:${Date.now()}`,
         taskId: -1,
         title: '测试任务：数据库大作业',

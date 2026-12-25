@@ -154,7 +154,7 @@ describe('数据库迁移', () => {
       v1.close()
 
       const upgraded = openDatabase(file)
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(2)
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(3)
       const upgradedService = createDbService(upgraded)
       expect(upgradedService.listTasks().map((item) => item.title)).toContain('升级前任务')
 
