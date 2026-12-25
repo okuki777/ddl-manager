@@ -16,6 +16,7 @@
 | 第 10 轮（按用户反馈修正） | v0.5.3 | `v0.5.3` | 2026-12-25 |
 | 第 11 轮（按用户反馈修正） | v0.5.4 | `v0.5.4` | 2026-12-25 |
 | 第 12 轮（按用户反馈新增） | v0.5.5 | `v0.5.5` | 2026-12-25 |
+| 第 13 轮（按用户反馈修正） | v0.5.6 | `v0.5.6` | 2026-12-25 |
 
 ---
 
@@ -824,4 +825,62 @@ v0.5.3 发出后，用户又发来一张桌面截图（15:39:08）并说“现�
 
 - 用户验证：最小化 → 按住顶部标题栏拖动 → 松手位置保持 → 再次最小化/重启后仍在原位置；同时确认拖动后便签仍在其他应用窗口之下、按钮与任务列表仍可点击/滚动。
 - 如果“滑动”实际指任务列表滚动，请提供场景（任务数量、窗口尺寸）；如果列表中滚轮无效，再单独排查非聚焦窗口的滚轮事件。
+- 继续之前的待验收项：Win+D 下便签保留、安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。
+
+---
+
+## 第 13 轮 · v0.5.6 —— 修复 Windows 小数缩放下拖动时窗口越变越大
+
+**日期**：2026-12-25
+
+### 背景
+
+用户反馈：“滑动的途中会越来越大 解决一下”。
+
+v0.5.5 的拖动实现中，主进程在每次 pointermove 时调用 `BrowserWindow.setPosition(x, y, false)`。查阅资料后确认，这是 Electron 在 Windows 小数 DPI 缩放（125%/150%/175%）下的已知问题：
+
+- Electron 的 `setPosition()` 内部会以 `SetBounds(position, GetSize())` 的方式移动窗口；`GetSize()` 在 125%/150% 等缩放下经过 DIP↔物理像素舍入后，再次被当作新的宽高传回去，透明无框窗口就会在每次移动时累积变大；
+- 有多个实际项目记录了这个问题并改为“带显式宽高的 `setBounds`”或直接调用原生 `SetWindowPos`（例如 [whale-girl PR #38](https://github.com/vlln/whale-girl/pull/38) 和 [vocap PR #10](https://github.com/huangjunsen0406/vocap/pull/10)）；Electron 45.x 仍能复现；
+- 本机显示缩放正是 150%，用户拖动后窗口越拖越大。
+
+在实际修复前，用**隐藏窗口**（窗口位于屏幕坐标 `(100,100)`，但不调用 show，不会出现在用户屏幕上）做了 150% 缩放探针：
+
+| 操作（同一隐藏透明无框窗口，初始 362×430） | 结果 |
+|---|---|
+| 连续 60 次 `setPosition`（每次向右 1 DIP、向下 0.5 DIP） | 10 次后 371×435，30 次后 391×445，60 次后 **421×460** |
+| 随后连续 60 次显式 360×430 的 `setBounds` | 10/20/…/60 次都只报告为 **361×430 或 361×431**（整数取整），不再累积；最终 361×430 |
+
+该探针直接复现了用户的现象，并验证了修复方向。另外，用户 v0.5.5 的拖动已经把位置写入 `%APPDATA%\ddl-manager\note-position.json`（值为 `{"x":777,"y":109}`），说明拖动链路本身是通的，问题集中在窗口尺寸。
+
+### 改了什么
+
+- `src/main/noteManager.ts`：
+  - 新增私有方法 `moveNote(note, x, y)`：每次调用都用 `note.setBounds({ x: Math.round(x), y: Math.round(y), width: NOTE_WIDTH, height: NOTE_HEIGHT }, false)`，始终显式传 360×430；
+  - 拖动开始（`note:drag-start`）：读取光标和窗口位置计算抓取偏移后，先调用 `moveNote(note, bounds.x, bounds.y)` 校正可能已经漂移的尺寸，再进入拖动；
+  - 拖动中（`note:drag-move`）：用 `moveNote` 代替原来的 `setPosition`；
+  - 拖动结束（`endDrag`）：用 360×430 计算工作区夹取，并用 `moveNote` 落位（即使位置没变也重新写入固定尺寸），再保存位置；
+  - NoteManager 中不再有 `setPosition` 调用（注释中保留原因说明）；窗口仍为 `resizable:false`、不聚焦、不激活，Owner/Z 序不变。
+- 渲染进程拖动逻辑不变（pointer capture + `note:drag-*` IPC）。
+- **版本与文档**：版本 0.5.6；README、设计说明、AI 使用说明、试用清单和本记录同步更新；没有新增截图。
+
+### 验证结果
+
+- `npm run typecheck`：通过。
+- `npm test`：8 个文件、65 个用例全部通过。
+- `npm run build`：通过。
+- **150% 缩放隐藏窗口探针**（位于屏幕内但未显示，不抢画面）：如背景表格，60 次 `setPosition` 从 362×430 涨到 421×460，60 次显式 360×430 的 `setBounds` 稳定在 361×430。
+- **离屏 Owner 测试**（在 100% 缩放的离屏坐标上、不显示在屏幕上）：在 v0.5.4 的 Owner 测试基础上连续 30 次 `setBounds({width:360,height:430})`，之后探测：
+  - Electron `isVisible()` 为 true，未最小化；
+  - Owner 仍为 `Progman`；
+  - Z 序：便签 `247`、另一个可见测试窗口 `34`、`Progman` `248`（即仍位于桌面之上、其他窗口之下）；
+  - 窗口尺寸报告为 360×430；
+  - 输出 `NOTE_OWNER_TEST_OK`。
+- **打包**：版本 0.5.6，`release/DDL-Manager-Setup-0.5.6.exe`（133,945,161 字节）与 `.blockmap` 生成；`release/安装 DDL 管家.cmd` 选择 0.5.6；主 exe/安装包/Electron 测试 exe 已设为 Medium；便携版 `--no-sandbox --hidden` 启动后 4 个进程完整性均为 0x2000，没有可见顶层窗口。`app.asar` 版本 0.5.6，主进程 bundle 中 NoteManager 不再包含 `.setPosition(`，拖动开始/移动/结束都调用 `moveNote`（已核对打包后的 `app.asar`）。
+- **数据**：打包前备份 `%APPDATA%\ddl-manager` 的数据库与 `note-position.json` 到 `.dev-data/appdata-db-before-v056-package-20261225-164618`；备份时位置文件已存在并保存了用户拖动后的 `{"x":777,"y":109}`。启动后只读检查 `user_version=2`，任务 `1`（done）与 4 个设置键仍在，位置文件保留。
+- **未做真实屏幕验收**：修复后的窗口移动使用与探针相同的 `setBounds` 路径，但用户真实鼠标拖动（以及 150% 下的手感、松手夹取、位置记忆）仍需用户再试；没有自动显示可见便签或移动用户光标。
+
+### 下一步
+
+- 用户重新拖动确认：便签途中大小保持不变、松手位置正确、下次最小化仍在原位置。
+- 如果仍有尺寸变化或拖动位置偏移，下一步记录 Chrome/Electron 的窗口 bounds 在拖动过程中的逐步变化，并考虑改用原生 `SetWindowPos(SWP_NOSIZE)`（需要引入原生调用或常驻辅助进程）。
 - 继续之前的待验收项：Win+D 下便签保留、安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。

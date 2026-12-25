@@ -41,6 +41,8 @@ export class NoteManager {
       const cursor = screen.getCursorScreenPoint()
       const bounds = note.getBounds()
       this.dragOffset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
+      // 先按目标尺寸校正一次：如果窗口已因旧版本/系统缩放发生过漂移，拖动时立即恢复。
+      this.moveNote(note, bounds.x, bounds.y)
       this.dragging = true
     })
 
@@ -50,11 +52,7 @@ export class NoteManager {
       if (!this.dragging || !this.dragOffset) return
       const cursor = screen.getCursorScreenPoint()
       // 主进程直接读系统光标位置（DIP 坐标），不依赖渲染进程在 150%/多屏缩放下的 screenX/screenY。
-      note.setPosition(
-        Math.round(cursor.x - this.dragOffset.x),
-        Math.round(cursor.y - this.dragOffset.y),
-        false
-      )
+      this.moveNote(note, cursor.x - this.dragOffset.x, cursor.y - this.dragOffset.y)
     })
 
     ipcMain.on('note:drag-end', (event) => {
@@ -156,11 +154,30 @@ export class NoteManager {
     this.dragging = false
     this.dragOffset = null
     const bounds = note.getBounds()
-    const clamped = this.clampToWorkArea(bounds.x, bounds.y, bounds.width, bounds.height)
-    if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
-      note.setPosition(clamped.x, clamped.y, false)
-    }
+    const clamped = this.clampToWorkArea(bounds.x, bounds.y, NOTE_WIDTH, NOTE_HEIGHT)
+    // 松手后也使用带显式宽高的 setBounds，避免窗口在松手瞬间保留已经累计放大的尺寸。
+    this.moveNote(note, clamped.x, clamped.y)
     this.savePosition(clamped.x, clamped.y)
+  }
+
+  /**
+   * 只移动便签并固定窗口尺寸。
+   *
+   * 不能在 Windows 上反复调用 `setPosition()`：Electron 会把 `getSize()` 在 125%/150%/175%
+   * 小数缩放下舍入后的读数回填给 SetBounds，透明无框窗口会随着每次 pointermove 不断变大
+   * （本机 150% 缩放的隐藏窗口实测：60 次 setPosition 后 362×430 → 421×460）。
+   * 每次移动都显式传回 NOTE_WIDTH × NOTE_HEIGHT，窗口尺寸就不会累积漂移。
+   */
+  private moveNote(note: BrowserWindow, x: number, y: number): void {
+    note.setBounds(
+      {
+        x: Math.round(x),
+        y: Math.round(y),
+        width: NOTE_WIDTH,
+        height: NOTE_HEIGHT
+      },
+      false
+    )
   }
 
   private clampToWorkArea(
