@@ -11,8 +11,8 @@ const NOTE_MARGIN = 16
  * 最小化后的桌面便签。
  *
  * - 主窗口最小化时由主进程创建，恢复主窗口后销毁；
- * - 无边框、透明、跳过任务栏，并且不置顶、不可聚焦：由 noteZOrder.ts 嵌入桌面宿主
- *   （Progman/WorkerW 的子窗口）；其他顶层应用窗口仍盖在它上面，Win+D 显示桌面时便签仍可见；
+ * - 无边框、透明、跳过任务栏，并且不置顶、不可聚焦：由 noteZOrder.ts 把桌面宿主设为
+ *   窗口 Owner 并放到 Z 序最底层；其他顶层应用窗口仍盖在它上面，Win+D 显示桌面时便签仍可见；
  * - 仅保留未完成任务；勾选完成由渲染进程通过现有 IPC 更新数据库；
  * - 每次显示都重新加载，保证便签里的任务和主窗口数据一致。
  */
@@ -54,7 +54,7 @@ export class NoteManager {
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
-      // 不置顶、不可聚焦；嵌入桌面宿主后，点击便签也不应把它带到其他应用窗口之上。
+      // 不置顶、不可聚焦；绑定桌面宿主为 Owner 后，点击便签也不应把它带到其他应用窗口之上。
       alwaysOnTop: false,
       focusable: false,
       hasShadow: false,
@@ -73,16 +73,26 @@ export class NoteManager {
     })
     note.once('ready-to-show', () => {
       if (this.window !== note || note.isDestroyed()) return
-      void showWindowAtBottom(note).then((shown) => {
+      void showWindowAtBottom(note).then((attached) => {
         if (this.window !== note || note.isDestroyed()) return
-        if (!shown) {
-          // 在无法调用 Win32 辅助程序的系统上兜底：仍然是普通非置顶窗口，但初始 Z 序不保证。
-          note.showInactive()
-          return
-        }
-        this.onShownInDesktopLayer?.()
+        // 辅助程序只负责设置 Owner/Z 序/样式，不负责显示；始终交给 Electron 自己显示并绘制，
+        // 避免原生 ShowWindow 之后 compositor 仍把窗口当作隐藏而出现“窗口在但看不见”。
+        note.showInactive()
+        if (attached) this.onShownInDesktopLayer?.()
       })
     })
+
+    // 显示桌面/最小化所有窗口可能尝试最小化这个顶层窗口；Owner 关系、无最小化框和
+    // DWM Peek 排除是主要保护，这里再对 Electron 的 minimize 事件做一次无焦点恢复。
+    note.on('minimize', () => {
+      setTimeout(() => {
+        if (this.window !== note || note.isDestroyed()) return
+        if (note.isMinimized()) note.restore()
+        note.showInactive()
+      }, 50)
+    })
+
+
 
     const devUrl = process.env.ELECTRON_RENDERER_URL
     if (devUrl) {

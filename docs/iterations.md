@@ -14,6 +14,7 @@
 | 第 8 轮（按用户反馈修正） | v0.5.1 | `v0.5.1` | 2026-12-25 |
 | 第 9 轮（按用户反馈修正） | v0.5.2 | `v0.5.2` | 2026-12-25 |
 | 第 10 轮（按用户反馈修正） | v0.5.3 | `v0.5.3` | 2026-12-25 |
+| 第 11 轮（按用户反馈修正） | v0.5.4 | `v0.5.4` | 2026-12-25 |
 
 ---
 
@@ -700,3 +701,70 @@ v0.5.1 时解决了“便签不要盖住其他应用”，v0.5.2 解决了“被
 - 确认便签覆盖桌面图标的影响是否需要调整位置。
 - 继续之前的待验收项：安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。
 
+---
+
+## 第 11 轮 · v0.5.4 —— 放弃透明子窗口，改用顶层窗口 + 桌面宿主 Owner
+
+**日期**：2026-12-25
+
+### 背景
+
+v0.5.3 发出后，用户又发来一张桌面截图（15:39:08）并说“现在不显示”。对照时间线：
+
+- 15:38:30，用户最小化主窗口，新启动一个便签渲染进程（PID 14508）；
+- 15:39:18（截图后约 10 秒），窗口探测显示便签 HWND `0x80A72`、`class=Chrome_WidgetWin_1`、标题「DDL 便签」、PID 16880，`IsWindowVisible=true`；它的 `parent` 和 `root` 都是 `Progman (0x101B6)`；
+- 在 `Progman` 的直接子窗口 Z 序中，便签为 `child[0]`，`SHELLDLL_DefView (0x101C0)` 为 `child[1]`，`WorkerW (0x40368)` 为 `child[2]`；
+- 便签样式 `0x54000000`（`WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS`），`DwmGetWindowAttribute(DWMWA_CLOAKED)` 为 0（未 cloaked），rect 为 `(1331,16)-(1694,446)`；
+- 用 `PrintWindow` 抓取该窗口只得到桌面壁纸区域，没有便签 UI；用 `PrintWindow` 抓取隐藏窗口也不稳定，不能单独作为结论，但和用户的真实截图一致。
+- 结论：v0.5.3 的离屏测试只证明了**窗口结构**（是桌面子窗口、可见标记为 true），并没有证明**真实桌面上能绘制出来**。用户屏幕上确实看不到。
+
+外部资料核对（截至 2026-12-25）：
+
+- Rainmeter 针对 Windows 11 24H2 的提交说明：24H2 重构了桌面窗口（`Progman` 下直接是 `SHELLDLL_DefView` 和 `WorkerW`），24H2+ 应使用 shell window（`Progman`）作为桌面宿主；
+- 微软通过 Lively 仓库转述的 24H2 变化：`Progman` 现在是 `WS_EX_NOREDIRECTIONBITMAP`（没有 GDI 重定向位图），桌面 DefView 是 `WS_EX_LAYERED` 子窗口，提升桌面时会在 DefView 下创建 `WorkerW` 绘制壁纸；强制“raised desktop”的应用应创建自己的 `WS_EX_LAYERED` 子窗口（本项目的 Electron 透明窗口使用 DirectComposition，不等同这个方案）；
+- StackOverflow 上也有 Windows 11 上 `SetParent(widget, Progman)` 后控件“立刻消失、`IsWindowVisible` 仍为 true”的报告（无答案）；
+- 开源项目 Fuyu 的桌面组件架构明确比较过两种方案，选择**独立透明顶层窗口 + Progman Owner (`GWLP_HWNDPARENT`) + `HWND_BOTTOM`**，并明确不采用 `SetParent`；其后续修复记录还报告了在 Win11 真机上连续按 Win+D/Win+M 的验收。
+
+因此不再继续在 `SetParent` 子窗口上打补丁，改用顶层窗口 + 桌面宿主 Owner。
+
+### 改了什么
+
+- **重写 `src/main/noteZOrder.ts` 的 Win32 辅助（v0.5.4）**：
+  - 仍查找包含 `SHELLDLL_DefView` 的桌面宿主（本机 `Progman`，旧布局可能是顶层 `WorkerW`）；
+  - 不再修改成 `WS_CHILD`，不再调用 `SetParent`；在设置前验证当前窗口是顶层窗口；
+  - 移除 `WS_MINIMIZEBOX`/`WS_MAXIMIZEBOX`；扩展样式移除 `WS_EX_APPWINDOW`，加入 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`；
+  - 为了跨进程修改 Owner，先让辅助线程触发一次 `PeekMessage`，再把当前线程与该窗口线程、桌面宿主线程用 `AttachThreadInput` 关联；
+  - 调用 `SetWindowLongPtr(hWnd, GWLP_HWNDPARENT, host)`，读回必须等于宿主；随后 `SetWindowPos(hWnd, HWND_BOTTOM, ..., SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED)`，并再次验证 Owner；操作后解除线程输入关联；
+  - 尝试调用 `DwmSetWindowAttribute(hWnd, DWMWA_EXCLUDED_FROM_PEEK, TRUE)`（读回实验返回 `E_INVALIDARG`，所以只作为附加尝试，未作为成功性的唯一依据）；
+  - 辅助程序**不再负责显示**窗口，只负责 Owner/样式/Z 序；函数返回 true 表示绑定成功。
+  - 保留原有 PID/标题检查、5 秒辅助进程超时、临时目录回退和错误退出码。
+- **修改 `src/main/noteManager.ts`**：
+  - `ready-to-show` 中调用 `showWindowAtBottom(note)` 后，**无论成功与否都调用 `note.showInactive()`**，让 Electron 自己显示并绘制窗口，避免“原生已显示但 Chromium 仍按隐藏处理”的风险；只有绑定成功才触发右下角提示；
+  - 监听 Electron 的 `minimize` 事件：若显示桌面/最小化所有窗口把它最小化，50ms 后若窗口仍在则 `restore()` + `showInactive()` 做一次无焦点恢复（窗口是 `focusable:false`）；用户点 ×/还原仍走销毁窗口的路径；
+  - 便签关闭/还原时销毁窗口的逻辑不变。
+- **删除提示截图（按用户要求在本次迭代顺手处理）**：
+  - 从 `docs/screenshots/v0.5.2-note-hint.png` 删除（实际是移动到归档目录，原始仓库路径不再存在）；README 的提示截图图片行、当前限制中的文件引用，以及设计/AI 说明中引用该图片的地方改为“已按要求删除/归档”。
+  - 归档路径：`D:\okuki\Documents\ds okuki\_archive\2026-12-25-hint-screenshot\projects\ddl-manager\docs\screenshots\v0.5.2-note-hint.png`；源文件 43,748 字节，SHA-256 `A86F402092339D6289AC3318570BB6ADB97D958A86DF56C06218C57A0370F69C`，与较早检查到的 v0.5.2 提示截图哈希一致。
+- **版本与文档**：版本 0.5.4；README、设计说明、AI 使用说明、试用清单和本记录更新；便签外观无变化，没有新增截图。
+
+### 验证结果
+
+- `npm run typecheck`：通过。
+- `npm test`：8 个文件、65 个用例全部通过。
+- `npm run build`：通过。
+- **离屏 Owner 测试**（不显示在用户屏幕上；仍使用离屏位置 `(-12000,-12000)` 的 Electron 便签窗口，关闭了窗口透明度以便探测）：
+  - 辅助返回 `true`；
+  - 调用 `showInactive()` 前：窗口仍顶层（`isChild=False`）、Owner 和 `GWLP_HWNDPARENT` 都指向 `Progman`、无最小化框、仍不可见（因为从未显示过）；
+  - 调用 `showInactive()` 后：Electron `isVisible()` 为 true、`isMinimized()` 为 false；系统层 `visible=True`、`iconic=False`；样式 `0x14000000`（没有 `WS_CHILD`），扩展样式 `0x8200080`；Owner 仍是 `Progman`；
+  - Z 序（顶层窗口枚举索引）：测试便签 `241`，另一个可见测试窗口 `33`，`Progman` `242`——便签在桌面之上、其他窗口之下；
+  - 输出 `NOTE_OWNER_TEST_OK`。`minimize` 恢复逻辑没有包含在离屏测试里，需在真实 Win+D 中验证。
+  - 该测试没有真实按 Win+D，也没有在用户屏幕上弹出可见便签；仍待用户手动确认。
+- **旧实验的修正**：v0.5.3 的离屏子窗口测试曾输出 `DESKTOP_EMBED_TEST_OK`，但用户截图证明真实屏幕不可见。本轮明确废弃该方案，避免再把结构测试当成显示验证；Windows 11 24H2 的 `Progman`/`SHELLDLL_DefView` 特性是这次误判的关键。
+- **打包**：加入 minimize 恢复逻辑后重新构建并打包，`release/DDL-Manager-Setup-0.5.4.exe`（133,944,223 字节）与 `.blockmap` 生成；`release/安装 DDL 管家.cmd` 选择 0.5.4；`app.asar` 版本 0.5.4；打包后运行 `scripts/stamp-windows-integrity.ps1`，主 exe/安装包/Electron 测试 exe 均为 Medium；便携版 `--no-sandbox --hidden` 启动，4 个进程的完整性均为 0x2000，没有可见顶层窗口。
+- **数据**：打包前再次备份 `%APPDATA%\ddl-manager` 数据库到 `.dev-data/appdata-db-before-v054-package-20261225-154913`，重新打包前又备份到 `.dev-data/appdata-db-before-v054-repackage-20261225-155238`；打包后重新启动并只读检查，`user_version=2`、任务 `1` 和 4 个设置键仍在（v0.5.3 已完成的迁移继续有效）。
+- **未做真实屏幕验收**：仍未自动触发 Win+D 或弹出可见便签；`minimize` 恢复事件也没有在真实 Win+D 中触发过，需要在用户屏幕上确认“最小化 → 提示 → Win+D → 右上角便签可见 → 点击完成/还原/×”。
+
+### 下一步
+
+- 用户按 Win+D 验证 v0.5.4 的 Owner 方案；如果仍不显示，下一步应记录 Win+D 瞬间的窗口层级和 `isMinimized`/DWM 状态，并考虑移植 Fuyu 的每 2 秒自愈检查和更底层的最小化拦截（需要更强的 Windows 原生集成）。
+- 继续之前的待验收项：安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。

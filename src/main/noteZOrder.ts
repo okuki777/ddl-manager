@@ -57,12 +57,6 @@ public static class DdlNoteZOrder
     private static extern IntPtr FindWindowEx(IntPtr hWndParent, IntPtr hWndChildAfter, string lpszClass, string lpszWindow);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr GetParent(IntPtr hWnd);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
-
-    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
@@ -78,6 +72,9 @@ public static class DdlNoteZOrder
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MSG
@@ -96,8 +93,16 @@ public static class DdlNoteZOrder
     private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
 
     private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
+    private const int GWLP_HWNDPARENT = -8;
     private const long WS_CHILD = 0x40000000L;
-    private const long WS_POPUP = 0x80000000L;
+    private const long WS_MINIMIZEBOX = 0x00020000L;
+    private const long WS_MAXIMIZEBOX = 0x00010000L;
+    private const long WS_EX_TOOLWINDOW = 0x00000080L;
+    private const long WS_EX_APPWINDOW = 0x00040000L;
+    private const long WS_EX_NOACTIVATE = 0x08000000L;
+    private const int DWMWA_EXCLUDED_FROM_PEEK = 12;
+    private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
 
     private static IntPtr FindDesktopHost()
     {
@@ -106,8 +111,8 @@ public static class DdlNoteZOrder
 
         EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
         {
-            // 桌面图标宿主 SHELLDLL_DefView 的父窗口就是桌面层：
-            // 传统桌面是 Progman；某些 Windows 桌面效果下是承载它的 WorkerW。
+            // 桌面图标宿主 SHELLDLL_DefView 的父窗口就是桌面层窗口：
+            // Windows 11 24H2+ 上是 Progman；旧版或部分经典桌面布局下是顶层 WorkerW。
             if (FindWindowEx(hWnd, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero)
             {
                 return true;
@@ -143,40 +148,60 @@ public static class DdlNoteZOrder
         IntPtr host = FindDesktopHost();
         if (host == IntPtr.Zero) return 5;
 
-        // 让窗口成为桌面宿主的子窗口：Win+D/显示桌面时不会把子窗口一起最小化，
-        // 同时它仍位于所有顶层应用窗口之下。GWL_STYLE 需要从顶层窗口改成子窗口。
+        // 不调用 SetParent：在 Windows 11 24H2+ 上 Progman 是 WS_EX_NOREDIRECTIONBITMAP
+        // 桌面宿主，把 Electron/透明 DirectComposition 窗口变成它的子窗口后，窗口虽然存在
+        // 但会透明不显示（本机 v0.5.3 的实测结果）。
+        // 改用顶层窗口 + 桌面宿主作为 Owner：窗口保持正常的顶层渲染路径；Owner 为桌面
+        // 宿主时，Win+D/显示桌面提升桌面宿主，Owner 窗口也会一起留在桌面上。
         long style = GetWindowLongPtr(hWnd, GWL_STYLE).ToInt64();
-        long childStyle = (style & ~WS_POPUP) | WS_CHILD;
-        if (childStyle != style)
+        if ((style & WS_CHILD) != 0) return 9;
+        long topLevelStyle = style & ~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+        if (topLevelStyle != style)
         {
-            SetWindowLongPtr(hWnd, GWL_STYLE, new IntPtr(childStyle));
+            SetWindowLongPtr(hWnd, GWL_STYLE, new IntPtr(topLevelStyle));
         }
 
-        // SetParent 跨进程修改父窗口时，需要把当前线程、便签所属线程、桌面所属线程的输入队列关联；
-        // 否则可能返回 ERROR_ACCESS_DENIED（例如 Electron 进程以低完整性级别运行时）。
-        uint ownerPid;
+        long exStyle = GetWindowLongPtr(hWnd, GWL_EXSTYLE).ToInt64();
+        long nextExStyle = (exStyle & ~WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if (nextExStyle != exStyle)
+        {
+            SetWindowLongPtr(hWnd, GWL_EXSTYLE, new IntPtr(nextExStyle));
+        }
+
+        // 跨进程修改 Owner 时关联输入队列，避免 ERROR_ACCESS_DENIED；辅助进程首次调用
+        // AttachThreadInput 前需要已有消息队列，因此先触发一次 PeekMessage。
+        uint windowPid;
         uint hostPid;
-        uint ownerThread = GetWindowThreadProcessId(hWnd, out ownerPid);
+        uint windowThread = GetWindowThreadProcessId(hWnd, out windowPid);
         uint hostThread = GetWindowThreadProcessId(host, out hostPid);
         uint currentThread = GetCurrentThreadId();
         MSG queueProbe;
         PeekMessage(out queueProbe, IntPtr.Zero, 0, 0, 0);
         bool attachedHost = hostThread != currentThread && AttachThreadInput(currentThread, hostThread, true);
-        bool attachedOwner = ownerThread != currentThread && ownerThread != hostThread && AttachThreadInput(currentThread, ownerThread, true);
+        bool attachedWindow = windowThread != currentThread && windowThread != hostThread && AttachThreadInput(currentThread, windowThread, true);
 
-        SetParent(hWnd, host);
-        IntPtr parentAfter = GetParent(hWnd);
+        SetWindowLongPtr(hWnd, GWLP_HWNDPARENT, host);
+        if (GetWindowLongPtr(hWnd, GWLP_HWNDPARENT) != host)
+        {
+            if (attachedWindow) AttachThreadInput(currentThread, windowThread, false);
+            if (attachedHost) AttachThreadInput(currentThread, hostThread, false);
+            return 6;
+        }
 
-        if (attachedOwner) AttachThreadInput(currentThread, ownerThread, false);
+        // 顶层窗口放到 Z 序最底层；Windows 会保留 Owner 窗口必须在 Owner 之上的约束，
+        // 所以它仍在桌面宿主之上、所有普通应用窗口之下。
+        // SWP_FRAMECHANGED 应用样式变化；不要带 SWP_SHOWWINDOW，显示和绘制交给 Electron。
+        const uint flags = 0x0001u | 0x0002u | 0x0010u | 0x0020u;
+        bool placed = SetWindowPos(hWnd, HWND_BOTTOM, 0, 0, 0, 0, flags);
+
+        if (attachedWindow) AttachThreadInput(currentThread, windowThread, false);
         if (attachedHost) AttachThreadInput(currentThread, hostThread, false);
-        if (parentAfter != host) return 6;
+        if (!placed) return 7;
+        if (GetWindowLongPtr(hWnd, GWLP_HWNDPARENT) != host) return 8;
 
-        // HWND_TOP 在桌面宿主的子窗口中置顶；顶层应用窗口仍整体盖在桌面之上。
-        // SWP_FRAMECHANGED 应用样式变化，SWP_SHOWWINDOW 显示窗口且不激活。
-        const uint flags = 0x0001u | 0x0002u | 0x0010u | 0x0020u | 0x0040u;
-        if (!SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, flags)) return 7;
-        if (GetParent(hWnd) != host) return 8;
-        if (!IsWindowVisible(hWnd)) return 9;
+        // Aero Peek/显示桌面的预览会把普通窗口淡出；把便签排除在 Peek 之外。
+        int excludedFromPeek = 1;
+        DwmSetWindowAttribute(hWnd, DWMWA_EXCLUDED_FROM_PEEK, ref excludedFromPeek, sizeof(int));
         return 0;
     }
 }
@@ -186,14 +211,17 @@ exit ([DdlNoteZOrder]::ShowOnDesktop('${handle.toString()}', [uint32]${pid}, '${
 }
 
 /**
- * 在 Windows 上把便签嵌入桌面宿主（SHELLDLL_DefView 的父窗口，通常是 Progman 或 WorkerW），
- * 并在桌面宿主的子窗口里置顶显示、不激活窗口。
+ * 在 Windows 上把便签绑定到桌面宿主（SHELLDLL_DefView 所在的顶层窗口，通常是 Progman），
+ * 并放到顶层窗口 Z 序的最底层；窗口仍保持为顶层窗口，由调用方用 Electron `showInactive()` 显示。
  *
- * 这样便签是桌面的一部分：其他顶层应用窗口始终盖在它上面，但 Win+D/显示桌面时
- * 便签不会像普通顶层窗口那样被一起最小化，仍会留在桌面上。
+ * 这里不能用 `SetParent` 把 Electron 便签变成桌面宿主的子窗口：Windows 11 24H2+ 的
+ * Progman 是 WS_EX_NOREDIRECTIONBITMAP，透明 DirectComposition 子窗口会存在但不可见。
+ * 改用 Owner 关系（GWLP_HWNDPARENT）：其他应用窗口始终盖在便签上面，而 Win+D/显示桌面
+ * 提升桌面宿主时，Owner 为桌面宿主的便签仍会留在桌面上。同时移除最小化框并把窗口排除出
+ * Aero Peek，进一步避免显示桌面时被隐藏。
  *
- * Electron 没有修改父窗口的 API，因此通过系统自带的 Windows PowerShell 调用 user32!SetParent。
- * 返回 true 表示已嵌入并显示；失败时由调用方决定如何回退。
+ * Electron 没有修改 Owner 的 API，因此通过系统自带的 Windows PowerShell 调用 user32!SetWindowLongPtr。
+ * 返回 true 表示已绑定并放到最底层；失败时由调用方回退为普通非置顶窗口。
  */
 export function showWindowAtBottom(win: BrowserWindow): Promise<boolean> {
   if (process.platform !== 'win32') return Promise.resolve(false)
