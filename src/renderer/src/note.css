@@ -52,6 +52,13 @@ button {
   gap: 8px;
   padding: 13px 12px 9px 14px;
   flex: none;
+  cursor: grab;
+  touch-action: none;
+}
+
+.note-header.is-dragging,
+.note-header.is-dragging * {
+  cursor: grabbing !important;
 }
 
 .note-brand {

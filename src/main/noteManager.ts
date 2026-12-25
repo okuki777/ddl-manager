@@ -1,4 +1,5 @@
-import { BrowserWindow, ipcMain, screen } from 'electron'
+import { BrowserWindow, app, ipcMain, screen } from 'electron'
+import fs from 'node:fs'
 import path from 'node:path'
 import type { NoteAction } from '../shared/types'
 import { showWindowAtBottom } from './noteZOrder'
@@ -18,6 +19,8 @@ const NOTE_MARGIN = 16
  */
 export class NoteManager {
   private window: BrowserWindow | null = null
+  private dragOffset: { x: number; y: number } | null = null
+  private dragging = false
 
   constructor(
     private readonly onRestore: () => void,
@@ -30,6 +33,34 @@ export class NoteManager {
       } else if (action === 'hide') {
         this.hide()
       }
+    })
+
+    ipcMain.on('note:drag-start', (event) => {
+      const note = this.window
+      if (!note || note.isDestroyed() || event.sender !== note.webContents) return
+      const cursor = screen.getCursorScreenPoint()
+      const bounds = note.getBounds()
+      this.dragOffset = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
+      this.dragging = true
+    })
+
+    ipcMain.on('note:drag-move', (event) => {
+      const note = this.window
+      if (!note || note.isDestroyed() || event.sender !== note.webContents) return
+      if (!this.dragging || !this.dragOffset) return
+      const cursor = screen.getCursorScreenPoint()
+      // 主进程直接读系统光标位置（DIP 坐标），不依赖渲染进程在 150%/多屏缩放下的 screenX/screenY。
+      note.setPosition(
+        Math.round(cursor.x - this.dragOffset.x),
+        Math.round(cursor.y - this.dragOffset.y),
+        false
+      )
+    })
+
+    ipcMain.on('note:drag-end', (event) => {
+      const note = this.window
+      if (!note || note.isDestroyed() || event.sender !== note.webContents) return
+      this.endDrag(note)
     })
   }
 
@@ -69,6 +100,8 @@ export class NoteManager {
     this.window = note
 
     note.on('closed', () => {
+      this.dragging = false
+      this.dragOffset = null
       if (this.window === note) this.window = null
     })
     note.once('ready-to-show', () => {
@@ -93,7 +126,6 @@ export class NoteManager {
     })
 
 
-
     const devUrl = process.env.ELECTRON_RENDERER_URL
     if (devUrl) {
       const base = devUrl.endsWith('/') ? devUrl : `${devUrl}/`
@@ -106,6 +138,8 @@ export class NoteManager {
   /** 关闭便签窗口（不影响隐藏的主窗口和通知区域图标）。 */
   hide(): void {
     const note = this.window
+    this.dragging = false
+    this.dragOffset = null
     if (!note) return
     if (!note.isDestroyed()) {
       note.destroy()
@@ -117,7 +151,68 @@ export class NoteManager {
     this.hide()
   }
 
+  private endDrag(note: BrowserWindow): void {
+    if (!this.dragging) return
+    this.dragging = false
+    this.dragOffset = null
+    const bounds = note.getBounds()
+    const clamped = this.clampToWorkArea(bounds.x, bounds.y, bounds.width, bounds.height)
+    if (clamped.x !== bounds.x || clamped.y !== bounds.y) {
+      note.setPosition(clamped.x, clamped.y, false)
+    }
+    this.savePosition(clamped.x, clamped.y)
+  }
+
+  private clampToWorkArea(
+    x: number,
+    y: number,
+    width: number,
+    height: number
+  ): { x: number; y: number } {
+    const display = screen.getDisplayMatching({ x, y, width, height })
+    const area = display.workArea
+    return {
+      x: Math.max(area.x, Math.min(Math.round(x), area.x + Math.max(0, area.width - width))),
+      y: Math.max(area.y, Math.min(Math.round(y), area.y + Math.max(0, area.height - height)))
+    }
+  }
+
+  private positionFile(): string {
+    return path.join(app.getPath('userData'), 'note-position.json')
+  }
+
+  private readSavedPosition(): { x: number; y: number } | null {
+    try {
+      const data = JSON.parse(fs.readFileSync(this.positionFile(), 'utf8')) as {
+        x?: unknown
+        y?: unknown
+      }
+      if (
+        typeof data.x === 'number' &&
+        typeof data.y === 'number' &&
+        Number.isFinite(data.x) &&
+        Number.isFinite(data.y)
+      ) {
+        return { x: data.x, y: data.y }
+      }
+    } catch {
+      // 第一次使用或文件损坏时使用默认右上角位置。
+    }
+    return null
+  }
+
+  private savePosition(x: number, y: number): void {
+    try {
+      fs.writeFileSync(this.positionFile(), JSON.stringify({ x, y }))
+    } catch {
+      // 位置记忆失败不影响便签使用。
+    }
+  }
+
   private initialPosition(): { x: number; y: number } {
+    const saved = this.readSavedPosition()
+    if (saved) return this.clampToWorkArea(saved.x, saved.y, NOTE_WIDTH, NOTE_HEIGHT)
+
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     const area = display.workArea
     return {

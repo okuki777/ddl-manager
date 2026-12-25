@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import dayjs from 'dayjs'
 import {
@@ -51,6 +51,32 @@ function NoteApp() {
   const [tasks, setTasks] = useState<TaskWithSubtasks[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [completingId, setCompletingId] = useState<number | null>(null)
+  const draggingRef = useRef(false)
+  const [dragging, setDragging] = useState(false)
+
+  const startDrag = (event: ReactPointerEvent<HTMLElement>): void => {
+    if (event.button !== 0) return
+    if ((event.target as HTMLElement).closest('button')) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    draggingRef.current = true
+    setDragging(true)
+    window.api.noteDragStart()
+  }
+
+  const moveDrag = (): void => {
+    if (draggingRef.current) window.api.noteDragMove()
+  }
+
+  const finishDrag = (event?: ReactPointerEvent<HTMLElement>, releaseCapture = true): void => {
+    if (!draggingRef.current) return
+    draggingRef.current = false
+    setDragging(false)
+    window.api.noteDragEnd()
+    if (event && releaseCapture && event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -86,7 +112,15 @@ function NoteApp() {
   return (
     <div className="note-shell">
       <div className="note-paper">
-        <header className="note-header">
+        <header
+          className={`note-header${dragging ? ' is-dragging' : ''}`}
+          title="按住标题栏可移动便签"
+          onPointerDown={startDrag}
+          onPointerMove={moveDrag}
+          onPointerUp={(event) => finishDrag(event)}
+          onPointerCancel={(event) => finishDrag(event)}
+          onLostPointerCapture={() => finishDrag(undefined, false)}
+        >
           <div className="note-brand">
             <span className="note-brand-icon">
               <CheckCheck size={18} />
@@ -200,7 +234,7 @@ function NoteApp() {
           })}
         </section>
 
-        <footer className="note-footer">点圆圈完成任务 · 不遮挡其他窗口</footer>
+        <footer className="note-footer">拖动顶部移动 · 点圆圈完成 · 不遮挡其他窗口</footer>
       </div>
     </div>
   )

@@ -52,4 +52,8 @@ export interface DdlApi {
   // v0.5：最小化后的便签窗口
   /** 便签窗口请求还原主窗口，或把便签收起；使用单向消息，窗口可以立即销毁。 */
   noteAction(action: NoteAction): void
+  /** 便签窗口拖动：主进程在 start 时记录光标相对窗口的偏移，move 时跟随光标移动，end 时吸附回工作区并保存位置。 */
+  noteDragStart(): void
+  noteDragMove(): void
+  noteDragEnd(): void
 }

@@ -15,6 +15,7 @@
 | 第 9 轮（按用户反馈修正） | v0.5.2 | `v0.5.2` | 2026-12-25 |
 | 第 10 轮（按用户反馈修正） | v0.5.3 | `v0.5.3` | 2026-12-25 |
 | 第 11 轮（按用户反馈修正） | v0.5.4 | `v0.5.4` | 2026-12-25 |
+| 第 12 轮（按用户反馈新增） | v0.5.5 | `v0.5.5` | 2026-12-25 |
 
 ---
 
@@ -768,3 +769,59 @@ v0.5.3 发出后，用户又发来一张桌面截图（15:39:08）并说“现�
 
 - 用户按 Win+D 验证 v0.5.4 的 Owner 方案；如果仍不显示，下一步应记录 Win+D 瞬间的窗口层级和 `isMinimized`/DWM 状态，并考虑移植 Fuyu 的每 2 秒自愈检查和更底层的最小化拦截（需要更强的 Windows 原生集成）。
 - 继续之前的待验收项：安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。
+
+---
+
+## 第 12 轮 · v0.5.5 —— 便签标题栏拖动与位置记忆
+
+**日期**：2026-12-25
+
+### 背景
+
+用户提出：“我希望可以滑动。”
+
+此时便签的行为是：
+
+- v0.5.1–v0.5.4 把便签固定在屏幕右上角，明确不能拖动（为了避免不可聚焦窗口无法使用系统标题栏拖动，v0.5.1 起移除了拖动）；
+- 便签任务列表本身已经使用 `overflow-y: auto`，内容超出时可用鼠标滚轮/触控板滚动；
+- 当时数据库里只有 1 条已完成任务，便签没有任务列表可滚动；结合“此前固定位置、不能拖动”的上下文，本轮把“滑动”理解为**用鼠标把便签滑到桌面上别的位置**，同时保留列表滚动。
+- 实现目标是：可拖动、不抢焦点、不改变桌面层 Owner 关系和 Z 序，并记住位置。
+
+### 改了什么
+
+- **共享 API / preload**：`DdlApi` 增加 `noteDragStart()` / `noteDragMove()` / `noteDragEnd()`，preload 分别发送 `note:drag-start` / `note:drag-move` / `note:drag-end`（单向 IPC）。
+- **主进程 `src/main/noteManager.ts`**：
+  - 注册拖动 IPC，并校验 `event.sender === 当前便签窗口的 webContents`，不会影响主窗口或提醒窗口；
+  - `drag-start`：读取 `screen.getCursorScreenPoint()` 和便签 `getBounds()`，保存“光标相对窗口”的偏移；这样即使窗口在 150% 缩放/多显示器下，移动也使用 Electron 的 DIP 坐标，不依赖渲染进程的 `screenX/screenY`；
+  - `drag-move`：用当前系统光标位置减去偏移，调用 `BrowserWindow.setPosition(x, y, false)` 让窗口跟随光标；
+  - `drag-end`：用 `screen.getDisplayMatching()` 找到便签所在显示器，把位置夹到当前工作区内，再 `setPosition` 并写入 `note-position.json`；
+  - 位置文件路径为 `app.getPath('userData')/note-position.json`；读取失败或文件损坏时退回默认右上角，保存失败时静默忽略（不影响使用）；
+  - 便签销毁/隐藏时清空拖动状态；拖动不改变窗口 Owner、Z 序和 `focusable:false`。
+- **便签渲染进程 `src/renderer/src/note.tsx` / `note.css`**：
+  - 顶部标题栏（header）监听 pointerdown/move/up/cancel/lostpointercapture，使用 `setPointerCapture()` 让鼠标移动/松开在拖动中持续送达；
+  - pointerdown 会忽略按钮点击（`closest('button')`），因此「还原」「×」和任务列表不受影响；
+  - 每个 pointermove 只通知主进程“按当前光标移动”，主进程读取真实系统光标位置；
+  - 拖动时标题栏显示 grab/grabbing 光标，并用 `touch-action: none` 防止触摸滚动干扰；底栏提示改为“拖动顶部移动 · 点圆圈完成 · 不遮挡其他窗口”；
+  - 任务列表仍保持 `overflow-y: auto`（鼠标滚轮/触控板滚动不变）。
+- **版本与文档**：版本 0.5.5；README、设计说明、AI 使用说明、试用清单和本记录同步更新；没有新增截图。
+
+### 验证结果
+
+- `npm run typecheck`：通过。
+- `npm test`：8 个文件、65 个用例全部通过。
+- `npm run build`：通过。
+- **离屏 Owner 测试扩展**：在 v0.5.4 的测试基础上再调用 `note.setPosition(-11500, -11500)`（便签仍在屏幕外，不显示在用户屏幕上），探测结果：
+  - 便签 bounds 从 `(-12000,-12000)` 移动到 `(-11500,-11500)`；
+  - Electron `isVisible()` 仍为 true，Owner 仍为 `Progman`；
+  - Z 序索引：便签 `245`、另一个可见测试窗口 `33`、`Progman` `246`，即仍在桌面之上、其他窗口之下；
+  - 输出 `MOVE_PRESERVED_OWNER_OK`。
+  - 说明 `setPosition` 不会破坏桌面层关系；但真正的鼠标 pointerdown/pointermove、pointer capture、拖动 IPC 和位置文件还没有在自动化中真实触发。
+- **打包**：版本 0.5.5，`release/DDL-Manager-Setup-0.5.5.exe`（133,944,824 字节）与 `.blockmap` 生成；`release/安装 DDL 管家.cmd` 选择 0.5.5；`scripts/stamp-windows-integrity.ps1` 将主 exe/安装包/Electron 测试 exe 设为 Medium；便携版 `--no-sandbox --hidden` 启动后 4 个进程完整性均为 0x2000，没有可见顶层窗口。
+- **数据**：打包前把 `%APPDATA%\ddl-manager` 数据库备份到 `.dev-data/appdata-db-before-v055-package-20261225-163056`；启动后只读检查 `user_version=2`，任务与设置仍在。此时 `note-position.json` 还不存在（尚未真实拖动过）。
+- **未做真实屏幕验收**：没有自动让便签显示在用户屏幕上或用真实鼠标拖动（遵守“不要抢画面”）；真实拖动手感、按钮/列表是否误触、松手吸附、位置记忆、跨显示器和 150% 缩放仍需要用户手动确认。如果用户所说的“滑动”其实是列表滚动，当前列表已经支持滚轮/触控板。
+
+### 下一步
+
+- 用户验证：最小化 → 按住顶部标题栏拖动 → 松手位置保持 → 再次最小化/重启后仍在原位置；同时确认拖动后便签仍在其他应用窗口之下、按钮与任务列表仍可点击/滚动。
+- 如果“滑动”实际指任务列表滚动，请提供场景（任务数量、窗口尺寸）；如果列表中滚轮无效，再单独排查非聚焦窗口的滚轮事件。
+- 继续之前的待验收项：Win+D 下便签保留、安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。

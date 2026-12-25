@@ -46,7 +46,10 @@ const api: DdlApi = {
   toastAction: (action) => ipcRenderer.invoke('toast:action', action),
   sendTestReminder: () => ipcRenderer.invoke('reminders:test'),
 
-  noteAction: (action) => ipcRenderer.send('note:action', action)
+  noteAction: (action) => ipcRenderer.send('note:action', action),
+  noteDragStart: () => ipcRenderer.send('note:drag-start'),
+  noteDragMove: () => ipcRenderer.send('note:drag-move'),
+  noteDragEnd: () => ipcRenderer.send('note:drag-end')
 }
 
 contextBridge.exposeInMainWorld('api', api)
