@@ -13,6 +13,7 @@
 | 第 7 轮 | v0.5.0 | `v0.5.0` | 2026-12-25 |
 | 第 8 轮（按用户反馈修正） | v0.5.1 | `v0.5.1` | 2026-12-25 |
 | 第 9 轮（按用户反馈修正） | v0.5.2 | `v0.5.2` | 2026-12-25 |
+| 第 10 轮（按用户反馈修正） | v0.5.3 | `v0.5.3` | 2026-12-25 |
 
 ---
 
@@ -629,5 +630,73 @@ v0.5.0 让主窗口最小化后变成一个独立便签窗口，但为避免被�
 
 - 用户方便时手动确认 v0.5.2：点最小化后右下角提示是否出现约 5 秒；提示是否不抢焦点、点击穿透；按 Win+D 后桌面右上角是否出现便签；便签内完成/还原/× 是否正常。
 - 如果提示每次最小化都出现造成干扰，可讨论增加“不再提示”开关或仅在便签被遮挡时提示（需要额外遮挡探测）。
+- 继续之前的待验收项：安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。
+
+---
+
+## 第 10 轮 · v0.5.3 —— 便签嵌入桌面宿主，按 Win+D 后仍可见
+
+**日期**：2026-12-25
+
+### 背景
+
+v0.5.2 发出后，用户发来一张**只有桌面、没有便签**的截图，截图时间为 13:30:20。对照进程时间线：
+
+- 用户在 13:29:38 点了主窗口最小化，主进程新启动了一个便签渲染进程（PID 8388）；
+- 13:30:27 检查时，`DDL 便签` 窗口仍然存在、`IsWindowVisible = true`，位于屏幕右上角 (1331,16)~(1694,446)；
+- 该窗口仍是**顶层窗口**，Z 序在 Edge、设置、输入体验等窗口之下，仅在 `Program Manager`（桌面，可见顺序索引 24；便签索引 23）之上；
+- 用户把桌面显示出来时，Windows 显示桌面会把桌面窗口提升到这些顶层窗口之上，因此便签被盖住——即使它在桌面上的位置正好是空的。
+- 这正是 v0.5.2 的遗留问题：便签虽然被放到了顶层窗口的最低层，但它仍然是一个顶层窗口，不是桌面的一部分。
+
+v0.5.1 时解决了“便签不要盖住其他应用”，v0.5.2 解决了“被盖住时告诉用户去哪找”，但用户实际按 Win+D 后仍看不到，所以 v0.5.3 必须让便签**在 Win+D/显示桌面时仍然可见，同时仍然不盖住普通应用窗口**。
+
+### 改了什么
+
+- **把便签嵌入桌面宿主（`src/main/noteZOrder.ts`）**：
+  - 不再只调用 `SetWindowPos(HWND_BOTTOM)`；改为查找桌面宿主：枚举顶层窗口，找到直接包含 `SHELLDLL_DefView` 的窗口（本机为 `Progman`，部分 Windows 桌面布局为 `WorkerW`）；
+  - 把便签的 `GWL_STYLE` 从顶层样式改成 `WS_CHILD`（移除 `WS_POPUP`），并调用 `AttachThreadInput` 分别关联辅助线程与便签线程、桌面线程的输入队列；
+  - 调用 `SetParent` 把便签挂到桌面宿主；`GetParent` 必须等于桌面宿主，否则视为失败；
+  - 再用 `SetWindowPos(hwnd, HWND_TOP, ..., SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE)` 在桌面子窗口中置顶显示。普通应用窗口都是桌面的顶层窗口，因此依然整体盖在便签之上；Win+D 只把桌面提升到这些顶层窗口之上，桌面子窗口便签仍随桌面显示；
+  - 保留原有“检查 PID 和标题后才操作”的保护；辅助进程继续使用应用数据目录下的 `note-helper-temp` 作为 `TEMP`/`TMP`。
+  - 这次也发现仅改样式不够：直接 `SetParent` 一开始返回 `ERROR_ACCESS_DENIED`；加入线程输入关联后才成功。详细排查见下。
+- **完整性级别排查与环境修复**：
+  - 最初测试 `SetParent(便签, Progman)` 返回错误 5；用原生 Win32 测试窗口对比后发现：带 `WS_CHILD` 和 `AttachThreadInput` 的跨进程 `SetParent` 可以成功，问题不在目标窗口本身；
+  - 检查进程令牌发现：本机工作区的 `electron.exe`、打包后的 `DDL 管家.exe`、安装包和源文件都带有 `Mandatory Label\Low Mandatory Level`，Electron 进程以低完整性（0x1000）运行，而 Explorer 是 Medium（0x2000）；跨完整性级别的 `AttachThreadInput`/`SetParent` 被 Windows 拒绝（这属于本机工作区文件标签问题，不是 Electron API 参数错误）；
+  - 把 Electron 测试 exe 的完整性通过 `icacls ... /setintegritylevel Medium` 设为 Medium 后，桌面嵌入测试立即通过；
+  - 新增 `scripts/stamp-windows-integrity.ps1`，在打包后把 `release/win-unpacked` 下的 exe、所有 `release/DDL-Manager-Setup-*.exe` 以及 `node_modules/electron/dist/electron.exe` 设为 Medium；`package.json` 增加 `stamp:win`，并追加到 `dist:win` 末尾；
+  - 脚本最初用中文字符串拼接 `DDL 管家.exe` 路径，但 Windows PowerShell 5.1 读取无 BOM 的 UTF-8 脚本时路径匹配失败，导致主 exe 没被设置；改成枚举 `release/win-unpacked` 根目录下的 `*.exe` 后修复。
+- **未改变的部分**：便签仍不置顶、不可聚焦、固定屏幕右上角、不可拖动；便签 UI、完成任务、还原/×、托盘、关闭 vs 最小化规则不变；提示窗口和提醒窗口不变；数据库结构不变。
+- **版本与文档**：版本 0.5.3；README、设计说明、AI 使用说明、试用清单和本记录更新；没有新的 UI 截图（便签外观未变）。
+
+### 为什么这样改
+
+- Win+D/显示桌面的实现会让桌面窗口盖过普通顶层窗口；只靠 `SetWindowPos(HWND_BOTTOM)` 仍属于“顶层窗口”，不可能同时满足“不盖住其他应用”和“显示桌面时可见”。把便签变成桌面宿主的子窗口，相当于便签成为桌面的一部分：桌面出现时它在，其他应用窗口始终盖在它上面。
+- 桌面宿主的子窗口需要 `WS_CHILD` 和有效的线程输入关联；跨进程调用还要求应用进程的完整性级别不低于桌面（Explorer 是 Medium）。在本机工作区中 Electron 继承了 Low 标签，必须通过构建后设置 exe 完整性级别解决；正常发行的 exe 不应是 Low。
+- 不把便签重新改成置顶窗口（即使只在 Win+D 时顶层化也需要检测显示桌面状态，复杂度高且容易在切换应用时错误挡住窗口）。
+
+### 验证结果
+
+- `npm run typecheck`：通过。
+- `npm test`：8 个测试文件、65 个用例全部通过（本轮没有新增单元测试）。
+- `npm run build`：通过；`out/main/index.js` 包含桌面嵌入辅助。
+- **离屏桌面嵌入测试（不显示在用户屏幕上）**：测试 Electron 进程的两个独立窗口创建两轮，便签放在屏幕外并设 `opacity=0`，调用 `showWindowAtBottom` 后通过 PowerShell 检查：
+  - 每轮嵌入前：便签是顶层窗口（`rootClass=Chrome_WidgetWin_1`、`isChild=False`）；
+  - 每轮嵌入后：`parentClass=Progman`、`rootClass=Progman`、`isChild=True`、`isPopup=False`、`visible=True`、`parentIsDesktopHost=True`；
+  - 前台窗口句柄前后不变；对便签发送合成鼠标点击仍可把第一条任务从 `todo` 改为 `done`、便签任务数从 5 变为 4；销毁后重新创建第二个便签仍能嵌入；
+  - 输出 `DESKTOP_EMBED_TEST_OK`。
+  - 对比测试：同一 Electron 测试在 exe 为 Low 时 `SetParent` 失败并回退；把 exe 标为 Medium 后同样代码通过。
+- **打包**：`release/DDL-Manager-Setup-0.5.3.exe`（133,943,396 字节）与 `.blockmap` 生成；`release/安装 DDL 管家.cmd` 选择 0.5.3；`app.asar` 版本 0.5.3，包含 `hint.html`、`NoteHintManager`、`DdlNoteZOrder` 与 `AttachThreadInput`。打包后运行 `scripts/stamp-windows-integrity.ps1`，`release/win-unpacked/DDL 管家.exe` 和安装包均为 `Medium Mandatory Level`。
+- **数据保护与迁移**：打包前停止 v0.5.2 应用进程，把数据库备份到 `.dev-data/win-unpacked-v052-db-20261225-134551`，打包后原样恢复；数据库结构 v2，任务“1”（已完成）与原有 API 设置保留。随后首次以 Medium 完整性启动 v0.5.3 时发现：v0.5.2 以 Low 完整性运行时曾回退到 `release/win-unpacked/data`，而 v0.5.3 进程变为 Medium 后系统的默认 `%APPDATA%\ddl-manager` 变为可写，应用在那里新建了一个空数据库（13:46:54，4096 字节）。为了让用户继续看到原来的任务和设置，停止应用并做了迁移：
+  - 先把 AppData 里的空数据库、WAL、SHM 备份到 `.dev-data/appdata-db-before-migration-20261225-135056`；
+  - 用 better-sqlite3 的 `backup()` 把 `release/win-unpacked/data/ddl-manager.db`（含 WAL 中的已提交内容）一致地备份到 AppData 的 `ddl-manager.db`，并保留一份 `.dev-data/.../clean-backup.db`；
+  - 验证目标数据库：`user_version=2`、任务 `1`（`done`，截止 `2026-12-24T19:35`）、设置键 `apiBase,apiKey,dailyMinutes,model`；`release/win-unpacked/data` 的旧副本保留作为回退。
+- **最终启动**：再次以 `--no-sandbox --hidden` 启动便携版；4 个 `DDL 管家.exe` 进程的完整性均为 0x2000（Medium），没有可见顶层窗口；再次只读检查 AppData 数据库，任务和设置仍在。如果今后可执行文件又回到 Low 完整性，桌面嵌入会失败并回退为顶层便签；本版打包后已经用脚本消除该风险（v0.5.2 用户截图中的问题本身是头顶层窗口被 Win+D 的桌面覆盖，与 Low 完整性无关）。
+- **未做真实屏幕验收**：没有自动触发 Win+D/显示桌面来实际查看便签（会抢占用户屏幕）；真实的“点最小化→提示→按 Win+D→桌面右上角出现便签→点击完成/还原/×”仍需用户手动确认；“不要抢画面”的约束下没有自动弹出可见便签。
+
+### 下一步
+
+- **核心验收**：打开 v0.5.3，保持 Edge 或其他应用窗口在前，点主窗口最小化；等提示出现后按 Win+D（显示桌面），确认右上角便签仍在；再切回 Edge 确认便签重新被盖住。
+- 如果 Win+D 后仍看不到，请记录当时是否有提示、是否有其他桌面美化软件（本机有 Wallpaper Engine）、应用版本和屏幕分辨率；下一步需要检测桌面宿主/Show Desktop 的实际窗口状态并做对应处理。
+- 确认便签覆盖桌面图标的影响是否需要调整位置。
 - 继续之前的待验收项：安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。
 

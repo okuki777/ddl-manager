@@ -11,8 +11,8 @@ const NOTE_MARGIN = 16
  * 最小化后的桌面便签。
  *
  * - 主窗口最小化时由主进程创建，恢复主窗口后销毁；
- * - 无边框、透明、跳过任务栏，并且不置顶、不可聚焦：显示在桌面层（其他应用窗口之下），
- *   不会盖住任何应用；由 noteZOrder.ts 通过 Win32 SetWindowPos 放到非置顶窗口底层；
+ * - 无边框、透明、跳过任务栏，并且不置顶、不可聚焦：由 noteZOrder.ts 嵌入桌面宿主
+ *   （Progman/WorkerW 的子窗口）；其他顶层应用窗口仍盖在它上面，Win+D 显示桌面时便签仍可见；
  * - 仅保留未完成任务；勾选完成由渲染进程通过现有 IPC 更新数据库；
  * - 每次显示都重新加载，保证便签里的任务和主窗口数据一致。
  */
@@ -54,7 +54,7 @@ export class NoteManager {
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
-      // 不置顶、不可聚焦；点击便签不应把它带到其他应用窗口之上。
+      // 不置顶、不可聚焦；嵌入桌面宿主后，点击便签也不应把它带到其他应用窗口之上。
       alwaysOnTop: false,
       focusable: false,
       hasShadow: false,
