@@ -56,6 +56,16 @@ export default function App() {
     setLoadError(null)
   }, [])
 
+  // 便签模式下完成任务不会自动刷新隐藏的主窗口；
+  // 主窗口重新显示并获得焦点时重新读取任务和课程。
+  useEffect(() => {
+    const refresh = (): void => {
+      void reload().catch(() => {})
+    }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [reload])
+
   useEffect(() => {
     let active = true
 

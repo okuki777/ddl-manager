@@ -14,6 +14,7 @@ import type { DbService } from './db'
 import { registerIpc } from './ipc'
 import { ReminderManager } from './reminders'
 import { ToastManager } from './toastManager'
+import { NoteManager } from './noteManager'
 
 const APP_USER_MODEL_ID = 'com.okuki.ddlmanager'
 const startHidden = process.argv.includes('--hidden')
@@ -73,9 +74,11 @@ let tray: Tray | null = null
 let service: DbService | null = null
 let reminderManager: ReminderManager | null = null
 let toastManager: ToastManager | null = null
+let noteManager: NoteManager | null = null
 let isQuitting = false
 
 function showMainWindow(): void {
+  noteManager?.hide()
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow(true)
     return
@@ -108,6 +111,13 @@ function createWindow(showOnReady: boolean): BrowserWindow {
 
   window.once('ready-to-show', () => {
     if (showOnReady) window.show()
+  })
+
+  // 最小化不再留在任务栏：隐藏主窗口，切换成桌面便签。
+  window.on('minimize', () => {
+    if (isQuitting) return
+    window.hide()
+    noteManager?.show()
   })
 
   // 开启截止提醒时，关闭窗口改为隐藏到通知区域，让提醒继续运行。
@@ -201,6 +211,9 @@ if (!gotSingleInstanceLock) {
       const dbService = createDbService(db)
       service = dbService
 
+      const notes = new NoteManager(() => showMainWindow())
+      noteManager = notes
+
       const toasts = new ToastManager(showMainWindow)
       toastManager = toasts
       const manager = new ReminderManager(dbService, (reminders) => toasts.enqueue(reminders))
@@ -237,6 +250,7 @@ app.on('before-quit', () => {
   isQuitting = true
   reminderManager?.stop()
   toastManager?.dispose()
+  noteManager?.dispose()
 })
 
 app.on('window-all-closed', () => {

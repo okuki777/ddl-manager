@@ -143,6 +143,8 @@ export interface ReminderToastPayload {
 
 export type ToastAction = 'view' | 'dismiss'
 
+export type NoteAction = 'restore' | 'hide'
+
 export interface BackupCourse {
   name: string
   teacher: string | null

@@ -3,6 +3,7 @@ import type {
   Course,
   ExportDataResult,
   ImportDataResult,
+  NoteAction,
   Notice,
   ParseNoticeResult,
   ReminderTestResult,
@@ -47,4 +48,8 @@ export interface DdlApi {
   onToastData(callback: (payload: ReminderToastPayload) => void): void
   toastAction(action: ToastAction): Promise<void>
   sendTestReminder(): Promise<ReminderTestResult>
+
+  // v0.5：最小化后的便签窗口
+  /** 便签窗口请求还原主窗口，或把便签收起；使用单向消息，窗口可以立即销毁。 */
+  noteAction(action: NoteAction): void
 }

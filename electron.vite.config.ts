@@ -27,7 +27,8 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),
-          toast: resolve('src/renderer/toast.html')
+          toast: resolve('src/renderer/toast.html'),
+          note: resolve('src/renderer/note.html')
         }
       }
     }

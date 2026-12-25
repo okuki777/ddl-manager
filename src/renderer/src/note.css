@@ -1,0 +1,373 @@
+:root {
+  color-scheme: light;
+}
+
+html,
+body,
+#note-root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+}
+
+.note-shell {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+}
+
+.note-paper {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(165, 132, 47, 0.24);
+  border-radius: 18px;
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0) 38%),
+    linear-gradient(165deg, #fffbe3 0%, #fff2b4 100%);
+  box-shadow: 0 18px 40px rgba(71, 52, 12, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  overflow: hidden;
+  user-select: none;
+}
+
+.note-header {
+  -webkit-app-region: drag;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 12px 9px 14px;
+  flex: none;
+}
+
+.note-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.note-brand-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  color: #fff;
+  background: linear-gradient(135deg, #6e6cff, #2cc2d8);
+  box-shadow: 0 5px 13px rgba(84, 79, 232, 0.28);
+}
+
+.note-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.note-brand-text strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #3d321d;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.note-brand-text span {
+  font-size: 10.5px;
+  color: #8a7650;
+  white-space: nowrap;
+}
+
+.note-header-actions {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.note-restore,
+.note-icon-button {
+  -webkit-app-region: no-drag;
+  border: 1px solid rgba(128, 99, 33, 0.2);
+  color: #5c481f;
+  background: rgba(255, 255, 255, 0.48);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.note-restore {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.note-icon-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 9px;
+}
+
+.note-restore:hover,
+.note-icon-button:hover {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: rgba(111, 82, 26, 0.32);
+  color: #3c2e14;
+}
+
+.note-restore:focus-visible,
+.note-icon-button:focus-visible,
+.note-check:focus-visible,
+.note-retry:focus-visible,
+.note-error button:focus-visible {
+  outline: 2px solid #6360e8;
+  outline-offset: 2px;
+}
+
+.note-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 12px 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(201, 65, 75, 0.12);
+  color: #9e353c;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.note-error button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid rgba(158, 53, 60, 0.25);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.4);
+  color: #8c2d35;
+  cursor: pointer;
+  font-size: 10.5px;
+}
+
+.note-list {
+  min-height: 0;
+  flex: 1;
+  padding: 2px 12px 4px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.note-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.note-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(123, 97, 45, 0.25);
+}
+
+.note-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.note-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 6px;
+  padding: 10px 10px 10px 10px;
+  border: 1px solid rgba(145, 110, 35, 0.13);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.note-check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  padding: 0;
+  border: 1.5px solid rgba(90, 72, 35, 0.34);
+  border-radius: 50%;
+  color: transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.note-check:hover:not(:disabled) {
+  border-color: #5d5bdc;
+  color: #5d5bdc;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.note-check:disabled {
+  cursor: default;
+}
+
+.note-check.is-completing {
+  border-color: #5d5bdc;
+  color: #5d5bdc;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.note-task-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.note-task-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #3e3321;
+  overflow-wrap: anywhere;
+}
+
+.note-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  margin-top: 5px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: #857450;
+}
+
+.note-course {
+  max-width: 112px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(102, 98, 246, 0.13);
+  color: #5e5bd0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-due {
+  white-space: nowrap;
+}
+
+.note-due.is-overdue {
+  color: #bd454d;
+  font-weight: 600;
+}
+
+.note-due.is-today {
+  color: #a15b00;
+  font-weight: 600;
+}
+
+.note-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 100%;
+  padding: 18px 22px;
+  color: #85724c;
+  text-align: center;
+}
+
+.note-state-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 3px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.56);
+  color: #66a56d;
+}
+
+.note-state strong {
+  font-size: 13.5px;
+  color: #4a3b20;
+}
+
+.note-state p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8a7851;
+}
+
+.note-state-error .note-state-icon {
+  color: #b9535b;
+  background: rgba(255, 255, 255, 0.56);
+}
+
+.note-retry {
+  margin-top: 6px;
+  padding: 5px 12px;
+  border: 1px solid rgba(111, 82, 26, 0.25);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.6);
+  color: #5c481f;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.note-retry:hover {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.note-footer {
+  flex: none;
+  padding: 7px 14px 10px;
+  border-top: 1px dashed rgba(137, 106, 39, 0.22);
+  color: #927e57;
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.note-spin {
+  animation: note-spin 900ms linear infinite;
+}
+
+@keyframes note-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
