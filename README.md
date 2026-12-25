@@ -8,6 +8,8 @@
 
 **GitHub 仓库**：<https://github.com/okuki777/ddl-manager>
 
+**下载安装包**：[GitHub Releases v0.7.0](https://github.com/okuki777/ddl-manager/releases/tag/v0.7.0)（下载 `DDL-Manager-v0.7.0-share.zip` 或 `DDL-Manager-Setup-0.7.0.exe`）
+
 ![周期打卡任务详情](docs/screenshots/v0.7-repeat-task-detail.png)
 
 ![仪表盘](docs/screenshots/v0.3-01-dashboard.png)
