@@ -17,6 +17,7 @@
 | 第 11 轮（按用户反馈修正） | v0.5.4 | `v0.5.4` | 2026-12-25 |
 | 第 12 轮（按用户反馈新增） | v0.5.5 | `v0.5.5` | 2026-12-25 |
 | 第 13 轮（按用户反馈修正） | v0.5.6 | `v0.5.6` | 2026-12-25 |
+| 第 14 轮（按用户反馈修正） | v0.5.7 | `v0.5.7` | 2026-12-25 |
 
 ---
 
@@ -884,3 +885,47 @@ v0.5.5 的拖动实现中，主进程在每次 pointermove 时调用 `BrowserWin
 - 用户重新拖动确认：便签途中大小保持不变、松手位置正确、下次最小化仍在原位置。
 - 如果仍有尺寸变化或拖动位置偏移，下一步记录 Chrome/Electron 的窗口 bounds 在拖动过程中的逐步变化，并考虑改用原生 `SetWindowPos(SWP_NOSIZE)`（需要引入原生调用或常驻辅助进程）。
 - 继续之前的待验收项：Win+D 下便签保留、安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。
+
+---
+
+## 第 14 轮 · v0.5.7 —— 移除最小化后的右下角提示
+
+**日期**：2026-12-25
+
+### 背景
+
+用户反馈：“不要每次点最小化，并且便签成功放到桌面层后，右下角会显示约 5 秒的提示 这个”。
+
+v0.5.2 加入的 `NoteHintManager` 每次便签成功放到桌面层后，都会在右下角创建一个 420×104、非聚焦、置顶、鼠标穿透的提示窗，显示约 5 秒“便签已放到桌面层 · 不会盖住其他窗口；按 Win+D 显示桌面查看”。当时是为了解决用户点了最小化后以为程序消失的问题；现在用户明确不希望每次最小化都出现这个提示。
+
+本轮按用户的明确指向**移除整个最小化提示功能**，而不是只降低频率或只显示一次。这样最小化时只出现便签，不再出现提示窗口。
+
+### 改了什么
+
+- **主进程 `src/main/index.ts`**：
+  - 删除 `NoteHintManager` 导入、`noteHintManager` 变量、启动时 `new NoteHintManager()` 初始化、`showMainWindow()` 里的隐藏提示调用和 `before-quit` 里的 `dispose()`；
+  - `NoteManager` 构造时不再传入“便签成功放到桌面层后显示提示”的回调。
+- **`src/main/noteManager.ts`**：
+  - 删除构造参数 `onShownInDesktopLayer` 和 `ready-to-show` 中成功绑定后的回调调用；仍保留 `showWindowAtBottom(note)` 设置 Owner/Z 序后由 Electron `showInactive()` 显示便签的流程。最小化后只创建便签窗口，不会再触发任何提示。
+- **`electron.vite.config.ts`**：渲染进程 rollup input 删除 `hint` 入口。
+- **删除提示相关文件**（按全局删除规范先列绝对路径、校验存在、归档备份后再移出仓库）：
+  - `src/main/noteHint.ts`（2,977 字节，SHA-256 `2DC4FCEFA3EA4C9F2B9ABF0B53BCC1E1F880978B27D2CC33DF9AD5C91D7F8C34`）；
+  - `src/renderer/hint.html`（2,770 字节，SHA-256 `4D68E0EC92639FC6B6431A99D01FD08CA15F37D3A11F1AFBF3372759A01FE912`）；
+  - 归档位置：`D:\okuki\Documents\ds okuki\_archive\2026-12-25-remove-note-hint\projects\ddl-manager\src\main\noteHint.ts` 与同目录下的 `src\renderer\hint.html`；仓库内这两个路径已不存在。
+- **版本与文档**：版本 0.5.7；README、设计说明、AI 使用说明、试用清单和本记录同步更新。当前功能中不再包含“最小化提示”；历史迭代记录仍保留 v0.5.2 为什么加入提示以及后来 v0.5.7 为什么移除。
+
+### 验证结果
+
+- `npm run typecheck`：通过。
+- `npm test`：8 个文件、65 个用例全部通过。
+- `npm run build`：通过；构建输出不再生成 `hint.html`，渲染产物只含 `index.html`、`toast.html`、`note.html`。
+- **打包验证**：版本 0.5.7，`release/DDL-Manager-Setup-0.5.7.exe`（133,944,490 字节）与 `.blockmap` 生成；`release/安装 DDL 管家.cmd` 选择 0.5.7。检查打包后的 `app.asar`：版本 0.5.7，**不包含 `hint.html`**，主进程 bundle **不包含 `NoteHintManager` / `onShownInDesktopLayer`**，`note.html` 仍存在。
+- 打包后运行 `scripts/stamp-windows-integrity.ps1`，主 exe/安装包/Electron 测试 exe 均为 Medium；便携版 `--no-sandbox --hidden` 启动（4 个后台进程，无可见顶层窗口）。
+- **数据**：打包前备份数据库与位置文件到 `.dev-data/appdata-db-before-v057-package-20261225-165054`；启动后只读检查 `user_version=2`、任务 `1`（done）和设置仍在。`note-position.json` 的内容此时为 `{"x":1067,"y":162}`（保留用户拖动后的位置）。
+- **未做真实屏幕验收**：在“不要抢画面”的约束下没有自动显示主窗口并点最小化；但提示模块和对应构建产物已经从源码、构建和打包中删除，因此不会再创建提示窗口。用户需要重新最小化确认：只出现便签、右下角没有提示。
+
+### 下一步
+
+- 用户确认：最小化多次都不再出现右下角提示；便签仍正常出现、可拖动、可还原/收起。
+- 如果用户希望“只提示一次”或“可在设置中开关”，可再基于用户明确的频率要求增加设置；当前按反馈是完全移除。
+- 继续之前的待验收项：拖动尺寸稳定与位置记忆、Win+D 下便签保留、安装引导脚本、自启动实际登录、GitHub 凭据登录后推送仓库与所有标签。

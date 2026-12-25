@@ -22,10 +22,7 @@ export class NoteManager {
   private dragOffset: { x: number; y: number } | null = null
   private dragging = false
 
-  constructor(
-    private readonly onRestore: () => void,
-    private readonly onShownInDesktopLayer?: () => void
-  ) {
+  constructor(private readonly onRestore: () => void) {
     ipcMain.on('note:action', (_event, action: NoteAction) => {
       if (action === 'restore') {
         this.hide()
@@ -104,12 +101,11 @@ export class NoteManager {
     })
     note.once('ready-to-show', () => {
       if (this.window !== note || note.isDestroyed()) return
-      void showWindowAtBottom(note).then((attached) => {
+      void showWindowAtBottom(note).then(() => {
         if (this.window !== note || note.isDestroyed()) return
         // 辅助程序只负责设置 Owner/Z 序/样式，不负责显示；始终交给 Electron 自己显示并绘制，
         // 避免原生 ShowWindow 之后 compositor 仍把窗口当作隐藏而出现“窗口在但看不见”。
         note.showInactive()
-        if (attached) this.onShownInDesktopLayer?.()
       })
     })
 
