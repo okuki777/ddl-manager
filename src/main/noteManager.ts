@@ -19,7 +19,10 @@ const NOTE_MARGIN = 16
 export class NoteManager {
   private window: BrowserWindow | null = null
 
-  constructor(private readonly onRestore: () => void) {
+  constructor(
+    private readonly onRestore: () => void,
+    private readonly onShownInDesktopLayer?: () => void
+  ) {
     ipcMain.on('note:action', (_event, action: NoteAction) => {
       if (action === 'restore') {
         this.hide()
@@ -72,8 +75,12 @@ export class NoteManager {
       if (this.window !== note || note.isDestroyed()) return
       void showWindowAtBottom(note).then((shown) => {
         if (this.window !== note || note.isDestroyed()) return
-        // 在无法调用 Win32 辅助程序的系统上兜底：仍然是普通非置顶窗口，但初始 Z 序不保证。
-        if (!shown) note.showInactive()
+        if (!shown) {
+          // 在无法调用 Win32 辅助程序的系统上兜底：仍然是普通非置顶窗口，但初始 Z 序不保证。
+          note.showInactive()
+          return
+        }
+        this.onShownInDesktopLayer?.()
       })
     })
 

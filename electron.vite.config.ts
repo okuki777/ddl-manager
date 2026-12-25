@@ -28,7 +28,8 @@ export default defineConfig({
         input: {
           index: resolve('src/renderer/index.html'),
           toast: resolve('src/renderer/toast.html'),
-          note: resolve('src/renderer/note.html')
+          note: resolve('src/renderer/note.html'),
+          hint: resolve('src/renderer/hint.html')
         }
       }
     }

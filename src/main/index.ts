@@ -15,6 +15,7 @@ import { registerIpc } from './ipc'
 import { ReminderManager } from './reminders'
 import { ToastManager } from './toastManager'
 import { NoteManager } from './noteManager'
+import { NoteHintManager } from './noteHint'
 
 const APP_USER_MODEL_ID = 'com.okuki.ddlmanager'
 const startHidden = process.argv.includes('--hidden')
@@ -75,9 +76,11 @@ let service: DbService | null = null
 let reminderManager: ReminderManager | null = null
 let toastManager: ToastManager | null = null
 let noteManager: NoteManager | null = null
+let noteHintManager: NoteHintManager | null = null
 let isQuitting = false
 
 function showMainWindow(): void {
+  noteHintManager?.hide()
   noteManager?.hide()
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow(true)
@@ -211,7 +214,13 @@ if (!gotSingleInstanceLock) {
       const dbService = createDbService(db)
       service = dbService
 
-      const notes = new NoteManager(() => showMainWindow())
+      const hints = new NoteHintManager()
+      noteHintManager = hints
+
+      const notes = new NoteManager(
+        () => showMainWindow(),
+        () => hints.show()
+      )
       noteManager = notes
 
       const toasts = new ToastManager(showMainWindow)
@@ -251,6 +260,7 @@ app.on('before-quit', () => {
   reminderManager?.stop()
   toastManager?.dispose()
   noteManager?.dispose()
+  noteHintManager?.dispose()
 })
 
 app.on('window-all-closed', () => {
