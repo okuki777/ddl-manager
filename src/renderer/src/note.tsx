@@ -200,7 +200,7 @@ function NoteApp() {
           })}
         </section>
 
-        <footer className="note-footer">点圆圈完成任务 · 拖动顶部可移动</footer>
+        <footer className="note-footer">点圆圈完成任务 · 不遮挡其他窗口</footer>
       </div>
     </div>
   )

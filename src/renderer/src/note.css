@@ -46,7 +46,6 @@ button {
 }
 
 .note-header {
-  -webkit-app-region: drag;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -96,7 +95,6 @@ button {
 }
 
 .note-header-actions {
-  -webkit-app-region: no-drag;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -105,7 +103,6 @@ button {
 
 .note-restore,
 .note-icon-button {
-  -webkit-app-region: no-drag;
   border: 1px solid rgba(128, 99, 33, 0.2);
   color: #5c481f;
   background: rgba(255, 255, 255, 0.48);

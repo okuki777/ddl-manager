@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import path from 'node:path'
 import type { NoteAction } from '../shared/types'
+import { showWindowAtBottom } from './noteZOrder'
 
 const NOTE_WIDTH = 360
 const NOTE_HEIGHT = 430
@@ -10,13 +11,13 @@ const NOTE_MARGIN = 16
  * 最小化后的桌面便签。
  *
  * - 主窗口最小化时由主进程创建，恢复主窗口后销毁；
- * - 无边框、透明、置顶、跳过任务栏，显示时使用 showInactive()，不抢焦点；
+ * - 无边框、透明、跳过任务栏，并且不置顶、不可聚焦：显示在桌面层（其他应用窗口之下），
+ *   不会盖住任何应用；由 noteZOrder.ts 通过 Win32 SetWindowPos 放到非置顶窗口底层；
  * - 仅保留未完成任务；勾选完成由渲染进程通过现有 IPC 更新数据库；
  * - 每次显示都重新加载，保证便签里的任务和主窗口数据一致。
  */
 export class NoteManager {
   private window: BrowserWindow | null = null
-  private lastPosition: { x: number; y: number } | null = null
 
   constructor(private readonly onRestore: () => void) {
     ipcMain.on('note:action', (_event, action: NoteAction) => {
@@ -31,7 +32,6 @@ export class NoteManager {
 
   show(): void {
     if (this.window && !this.window.isDestroyed()) {
-      this.window.showInactive()
       return
     }
 
@@ -46,12 +46,14 @@ export class NoteManager {
       transparent: true,
       backgroundColor: '#00000000',
       resizable: false,
-      movable: true,
+      movable: false,
       minimizable: false,
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
-      alwaysOnTop: true,
+      // 不置顶、不可聚焦；点击便签不应把它带到其他应用窗口之上。
+      alwaysOnTop: false,
+      focusable: false,
       hasShadow: false,
       title: 'DDL 便签',
       webPreferences: {
@@ -63,16 +65,16 @@ export class NoteManager {
     })
     this.window = note
 
-    note.on('moved', () => {
-      if (note.isDestroyed()) return
-      const [x, y] = note.getPosition()
-      this.lastPosition = { x, y }
-    })
     note.on('closed', () => {
       if (this.window === note) this.window = null
     })
     note.once('ready-to-show', () => {
-      if (this.window === note && !note.isDestroyed()) note.showInactive()
+      if (this.window !== note || note.isDestroyed()) return
+      void showWindowAtBottom(note).then((shown) => {
+        if (this.window !== note || note.isDestroyed()) return
+        // 在无法调用 Win32 辅助程序的系统上兜底：仍然是普通非置顶窗口，但初始 Z 序不保证。
+        if (!shown) note.showInactive()
+      })
     })
 
     const devUrl = process.env.ELECTRON_RENDERER_URL
@@ -89,8 +91,6 @@ export class NoteManager {
     const note = this.window
     if (!note) return
     if (!note.isDestroyed()) {
-      const bounds = note.getBounds()
-      this.lastPosition = { x: bounds.x, y: bounds.y }
       note.destroy()
     }
     this.window = null
@@ -101,21 +101,6 @@ export class NoteManager {
   }
 
   private initialPosition(): { x: number; y: number } {
-    if (this.lastPosition) {
-      const saved = this.lastPosition
-      const display = screen.getDisplayMatching({
-        x: saved.x,
-        y: saved.y,
-        width: NOTE_WIDTH,
-        height: NOTE_HEIGHT
-      })
-      const area = display.workArea
-      return {
-        x: Math.min(Math.max(saved.x, area.x), area.x + area.width - NOTE_WIDTH),
-        y: Math.min(Math.max(saved.y, area.y), area.y + area.height - NOTE_HEIGHT)
-      }
-    }
-
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     const area = display.workArea
     return {

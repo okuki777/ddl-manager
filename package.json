@@ -1,6 +1,6 @@
 {
   "name": "ddl-manager",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "DDL 管家 —— 把课程通知变成可执行的任务清单",
   "main": "out/main/index.js",
   "author": "okuki",
